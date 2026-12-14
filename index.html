@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="VOID ESCAPE — a cinematic 3D space survival and combat game built with Three.js." />
+    <meta name="theme-color" content="#03060d" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <title>VOID ESCAPE</title>
+  </head>
+  <body>
+    <div id="app">
+      <!-- WebGL output (3D scene + post-processing) -->
+      <canvas id="game-canvas" aria-label="VOID ESCAPE game view"></canvas>
+      <!-- 2D overlay canvas: crosshair, target brackets, damage indicators, score pop-ups -->
+      <canvas id="hud-overlay" aria-hidden="true"></canvas>
+      <!-- DOM UI layers are built by src/ui/HUD.js and src/ui/Menu.js -->
+      <div id="ui-root"></div>
+
+      <!-- Loading screen (shown until procedural assets have been generated) -->
+      <section id="loading-screen" class="loading-screen">
+        <div class="loading-inner">
+          <div class="loading-logo">VOID ESCAPE</div>
+          <div class="loading-status" id="loading-status">INITIALIZING FLIGHT SYSTEMS</div>
+          <div class="loading-bar"><div class="loading-bar-fill" id="loading-bar-fill"></div></div>
+          <div class="loading-hint">Procedurally generating ships, asteroids and star systems…</div>
+        </div>
+      </section>
+
+      <noscript>
+        <div class="noscript">VOID ESCAPE requires JavaScript and WebGL 2 to run.</div>
+      </noscript>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
