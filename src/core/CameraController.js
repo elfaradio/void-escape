@@ -41,8 +41,6 @@ export class CameraController {
     this.mode = 0;
     this.transition = 1; // 0..1 progress of the mode transition
     this.trauma = 0;
-    /** Continuous low shake (0..1), e.g. high cruise speed in the Endless Run. */
-    this.rumble = 0;
     this.shakeScale = 1; // user setting (0 = off)
     this.noise = new SimplexNoise(mulberry32(1337));
     this.time = 0;
@@ -137,13 +135,28 @@ export class CameraController {
   }
 
   /** Main-menu orbit around the showcase ship. */
-  updateMenu(dt, target) {
+  updateMenu(dt, target, hangar = false) {
     this.time += dt;
     this.menuAngle += dt * 0.12;
     const a = this.menuAngle;
     _targetPos.set(target.x + Math.sin(a) * 9.5 - 3.2, target.y + 2.4 + Math.sin(a * 0.7) * 1.3, target.z + Math.cos(a) * 9.5);
     _lookAt.set(target.x - 2.6, target.y + 0.3, target.z);
     _up.set(0, 1, 0);
+    if (hangar) {
+      const compact = window.innerWidth <= 880;
+      const offset = Math.min(5, this.camera.aspect * 2.3);
+      _targetPos.set(5.2, 5.6, 6.8);
+      _lookAt.copy(target);
+      _tmp.crossVectors(_targetPos, _up).normalize();
+      if (compact) {
+        _targetPos.multiplyScalar(1.85);
+        _tmp.cross(_targetPos).normalize().multiplyScalar(-5.2);
+      } else {
+        _tmp.multiplyScalar(offset);
+      }
+      _lookAt.add(_tmp);
+      _targetPos.add(target).add(_tmp);
+    }
     const f = dampFactor(2.5, dt);
     this.basePosition.lerp(_targetPos, f);
     _m.lookAt(this.basePosition, _lookAt, _up);
@@ -172,7 +185,7 @@ export class CameraController {
   _applyShake(dt) {
     const cam = this.camera;
     this.trauma = Math.max(0, this.trauma - dt * 1.4);
-    const shake = (this.trauma * this.trauma + this.rumble * 0.22) * this.shakeScale;
+    const shake = this.trauma * this.trauma * this.shakeScale;
     const t = this.time * 22;
     const n = this.noise;
     cam.position.copy(this.basePosition);

@@ -47,7 +47,8 @@ const SKY_FRAGMENT = /* glsl */ `
 
   // Logarithmic spiral galaxy projected onto the sky around direction c.
   float galaxy(vec3 dir, vec3 c, vec4 prm) {
-    c = normalize(c);
+    // Active directions are normalized when baked. Unused slots have a zero direction.
+    if (prm.w <= 0.0) return 0.0;
     float facing = dot(dir, c);
     if (facing < 0.96) return 0.0;
     vec3 t = normalize(cross(c, abs(c.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));

@@ -12,7 +12,8 @@ import { formatTime } from '../utils/MathUtils.js';
 import { DIFFICULTY_PRESETS, QUALITY_PRESETS } from '../core/Settings.js';
 import { POWERUP_TYPES } from '../entities/PowerUp.js';
 import { LEVELS } from '../systems/LevelManager.js';
-import { SCORE_VALUES } from '../systems/ScoreManager.js';
+import { COINS, formatCoins, SCORE_VALUES } from '../systems/ScoreManager.js';
+import { SHIPS, UPGRADES, COSTS, POINTS_PER_CREDIT } from '../systems/Loadout.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -25,6 +26,7 @@ const CONTROLS = [
   ['SHIFT', 'Boost (drains energy)'],
   ['Q / E', 'Barrel roll left / right — evades bolts'],
   ['R', 'Toggle energy shield'],
+  ['F', 'Activate your ship ability'],
   ['C', 'Cycle camera: chase · cockpit · cinematic'],
   ['ESC / P', 'Pause / resume'],
   ['M', 'Mute sound'],
@@ -57,7 +59,7 @@ const SCREENS = {
       <header class="panel-head"><span class="panel-tag">CLASSIFIED // FLEET COMMAND</span><h2>MISSION BRIEFING</h2></header>
       <div class="briefing-text">
         <p>The Ares Fleet is gone. The Hegemony ambushed us at Kepler-442 and burned every carrier in the line.
-        Your interceptor, <b>VX-9 SPECTRE</b>, is the last ship still flying.</p>
+        You are the last pilot still flying.</p>
         <p>A dormant hyperspace gate lies beyond the Tharsis dark system. Reach it, and you can still warn Earth.
         Between you and the gate: a shattered asteroid belt, an obstacle range in a glacial rift, the patrol zone
         around the ruined station Erebus, a minefield full of the fleet's lost data cores, and the dreadnought that
@@ -69,7 +71,7 @@ const SCREENS = {
         ).join('')}
       </ol>
       <div class="panel-actions">
-        <button data-action="launch" class="btn btn-primary"><span>LAUNCH</span></button>
+        <button data-action="hangar" class="btn btn-primary"><span>SELECT SHIP</span></button>
         <button data-action="back" class="btn"><span>BACK</span></button>
       </div>
     </div>`,
@@ -78,18 +80,51 @@ const SCREENS = {
     <div class="panel">
       <header class="panel-head"><span class="panel-tag">SIMULATOR // NO RETURN</span><h2>ENDLESS RUN</h2></header>
       <div class="briefing-text">
-        <p>An endless obstacle run through every sector of the campaign. Fly through <b>nav gates</b>, thread
-        <b>energy barriers</b>, time the <b>laser fences</b>, grab <b>gold shards</b> and shoot <b>mines</b>.
-        Some obstacles only open if you act: shoot the locks off <b>blast doors</b> and destroy the
-        <b>blockade ships</b> that plug barrier openings. Moving barriers and spinning <b>laser rotors</b>
-        follow, and hostiles join from sector 2.</p>
-        <p>Your speed never stops climbing, and the faster you fly the harder the ship is to hold steady.
-        One life: how far can you get?</p>
+        <p><b>Dodge or shoot incoming asteroids.</b> Impacts damage your hull. At zero hull, your run ends.</p>
+        <p>Follow the gold trail through three violet rings to complete a <b>Comet Arc</b>
+        for <b class="coin-text">${formatCoins(COINS.arc)} coins</b>. Missed rings cost no hull.</p>
+        <p>At paired gates, choose gold for <b class="coin-text">${formatCoins(COINS.gate)} coins</b>
+        or blue for <b>20 hull and a fresh ability</b>.</p>
+        <p>Each shard earns ${formatCoins(COINS.shard)} coins. Chain six for 8 seconds of magnetic pickups and double points.</p>
+        <p>Complete each sector’s bonus goal for ${formatCoins(COINS.goal)} coins. Watch for mines, enemy patrols from sector 2 and rotating beams from sector 3.</p>
       </div>
       <div class="endless-best" data-endless-best></div>
       <div class="panel-actions">
-        <button data-action="endless" class="btn btn-primary"><span>START RUN</span></button>
+        <button data-action="hangar" class="btn btn-primary"><span>SELECT SHIP</span></button>
         <button data-action="back" class="btn"><span>BACK</span></button>
+      </div>
+    </div>`,
+
+  hangar: () => /* html */ `
+    <div class="panel">
+      <header class="panel-head">
+        <div class="fleet-balance"><span class="panel-tag" data-mode></span><b class="coin-text" data-coins></b></div>
+        <h2>SELECT SHIP</h2>
+      </header>
+      <div class="segmented">
+        ${Object.entries(SHIPS).map(([id, ship]) =>
+          `<button class="seg" data-action="ship" data-ship="${id}">${ship.name.toUpperCase()}<small></small></button>`).join('')}
+      </div>
+      <div data-specs aria-live="polite"></div>
+      <div class="fleet-info" data-fleet-info aria-live="polite"></div>
+      <div class="panel-actions">
+        <button data-action="purchase" class="btn btn-primary" hidden><span>BUY SHIP</span></button>
+        <button data-action="launch" class="btn btn-primary"><span>LAUNCH</span></button>
+        <button data-action="back" class="btn"><span>BACK</span></button>
+      </div>
+    </div>`,
+
+  refit: () => /* html */ `
+    <div class="panel">
+      <header class="panel-head"><span class="panel-tag" data-next></span><h2>SHIP REFIT</h2></header>
+      <div class="refit-balance"><b data-balance aria-live="polite"></b><span>1 CR / ${POINTS_PER_CREDIT} PTS</span></div>
+      ${Object.entries(UPGRADES).map(([key, [label, detail]]) => `
+        <button class="btn upgrade" data-action="upgrade" data-upgrade="${key}">
+          <span>${label.toUpperCase()} <em></em><small>${detail}</small></span><b></b>
+        </button>`).join('')}
+      <p>Unused credits carry over. Upgrades last until you restart or leave the campaign.</p>
+      <div class="panel-actions">
+        <button data-action="continue" class="btn btn-primary"><span>CONTINUE</span></button>
       </div>
     </div>`,
 
@@ -105,7 +140,7 @@ const SCREENS = {
           <h3>SURVIVAL</h3>
           <ul class="howto-list">
             <li>Your ship always flies forward. Steer around asteroids or shoot them apart.</li>
-            <li><b>Hull</b> is your life. Asteroid −20, enemy bolt −10, ship collision −25, barrier −26, laser fence −20, mine −22, blast door −36, blockade ship −34, laser rotor −22 (less on Easy and Normal).</li>
+            <li><b>Hull</b> is your life. Asteroid −20, enemy bolt −10, ship collision −25, barrier −26, laser fence −20, mine −22, laser rotor −22 (less on Easy and Normal).</li>
             <li><b>Energy</b> powers lasers and boost and recharges over time.</li>
             <li><b>Shield</b> absorbs damage while active but drains steadily. Toggle it smartly.</li>
             <li>A <b>barrel roll</b> lets enemy bolts pass through you.</li>
@@ -118,10 +153,9 @@ const SCREENS = {
             <li><b class="c-orange">Laser fences</b>: sweeping beams. Watch the rhythm and pass where the beam isn't.</li>
             <li><b class="c-gold">Gold shards</b>: points and a little energy. Chains raise the pitch.</li>
             <li><b class="c-red">Mines</b>: they beep when they arm. Shoot them first, and they set off their neighbours.</li>
-            <li><b class="c-orange">Blast doors</b> (Endless Run): solid walls. Shoot every lock on the seam and the door opens.</li>
-            <li><b class="c-red">Blockade ships</b> (Endless Run): a gunship plugging the only opening. Destroy it, then fly through.</li>
+            <li><b class="c-violet">Comet Arcs</b> (Endless Run): follow the gold trail through all three violet rings for a bonus.</li>
             <li><b class="c-violet">Laser rotors</b> (Endless Run): spinning blades. Pass between them, away from the hub.</li>
-            <li>Endless speed climbs all run long: handling gets looser and turbulence pushes you around.</li>
+            <li>Endless Run gets faster each sector. Release boost for tighter turns.</li>
           </ul>
           <h3>POWER-UPS</h3>
           <ul class="powerup-list">
@@ -286,12 +320,13 @@ export class Menu {
       const visible = n === name;
       if (el.hidden === visible) el.hidden = !visible;
     }
-    this.root.classList.toggle('is-overlay', ['pause', 'gameover', 'victory'].includes(name) || this.history.includes('pause'));
+    this.root.classList.toggle('is-overlay', ['pause', 'gameover', 'victory', 'refit'].includes(name) || this.history.includes('pause'));
     this.root.hidden = false;
     this.current = name;
     this._refresh(name);
-    const first = this.screens[name].querySelector('button:not([disabled])');
-    if (first) first.focus({ preventScroll: true });
+    const screen = this.screens[name];
+    const first = screen.querySelector('[aria-pressed="true"][data-ship]') ?? screen.querySelector('button:not([disabled], [hidden])');
+    first?.focus();
   }
 
   hide() {
@@ -305,6 +340,7 @@ export class Menu {
   /** Goes back one screen. Returns false when there is nothing to go back to. */
   back() {
     if (!this.history.length) return false;
+    if (this.current === 'hangar') this.game.player.selectShip(this.previousShip);
     const prev = this.history.pop();
     const keep = [...this.history];
     this.show(prev);
@@ -343,7 +379,7 @@ export class Menu {
       (e) => {
         if (!this.current) return;
         const screen = this.screens[this.current];
-        const focusables = [...screen.querySelectorAll('button:not([disabled]), input')];
+        const focusables = [...screen.querySelectorAll('button:not([disabled], [hidden]), input')];
         const idx = focusables.indexOf(document.activeElement);
         const isRange = document.activeElement?.type === 'range';
         if (e.code === 'ArrowDown' || e.code === 'KeyS' || (e.code === 'Tab' && !e.shiftKey)) {
@@ -377,7 +413,7 @@ export class Menu {
   _focus(list, i) {
     const el = list[i];
     if (!el) return;
-    el.focus({ preventScroll: true });
+    el.focus();
     this.game.audio.playUIHover();
   }
 
@@ -409,8 +445,33 @@ export class Menu {
       case 'endless-brief':
         this.show('endless', { push: true });
         break;
-      case 'endless':
-        game.startEndless();
+      case 'ship':
+        game.player.selectShip(btn.dataset.ship);
+        this._refresh('hangar');
+        break;
+      case 'purchase': {
+        const id = game.player.loadout.id;
+        const purchased = game.score.purchaseShip(id);
+        this._refresh('hangar');
+        if (purchased) {
+          game.audio.playCheckpoint();
+          this.screens.hangar.querySelector('[data-action="launch"]').focus();
+        }
+        break;
+      }
+      case 'upgrade':
+        if (game.state === 'REFIT' && game.player.buyUpgrade(btn.dataset.upgrade)) {
+          this._refresh('refit');
+          if (btn.disabled) this.screens.refit.querySelector('button:enabled').focus();
+        }
+        break;
+      case 'continue':
+        game.continueCampaign();
+        break;
+      case 'hangar':
+        this.previousShip = game.player.loadout.id;
+        game.score.loadFleet();
+        this.show(action, { push: true });
         break;
       case 'briefing':
       case 'howto':
@@ -420,7 +481,8 @@ export class Menu {
         this.show(action, { push: true });
         break;
       case 'launch':
-        game.startMission();
+        if (this.history.includes('endless')) game.startEndless();
+        else game.startMission();
         break;
       case 'resume':
         game.resume();
@@ -451,10 +513,55 @@ export class Menu {
     if (name === 'main') {
       const best = game.score.highs.campaign.score;
       const run = game.score.highs.endless;
-      const parts = [];
+      game.score.loadFleet();
+      const parts = [`${formatCoins(game.score.coins)} COINS`];
       if (best > 0) parts.push(`CAMPAIGN BEST ${best}`);
       if (run.distance > 0) parts.push(`ENDLESS BEST ${(run.distance / 1000).toFixed(1)} KM`);
       el.querySelector('[data-best]').textContent = parts.join(' · ');
+    } else if (name === 'hangar') {
+      const { id, ship } = game.player.loadout;
+      const endless = this.history.includes('endless');
+      const { coins, owned, sessionOnly } = game.score;
+      const locked = !owned.has(id);
+      el.querySelector('[data-mode]').textContent = endless ? 'ENDLESS RUN' : 'CAMPAIGN';
+      el.querySelector('[data-coins]').textContent = `${formatCoins(coins)} COINS`;
+      for (const button of el.querySelectorAll('[data-ship]')) {
+        const key = button.dataset.ship;
+        const selected = key === id;
+        button.querySelector('small').textContent = owned.has(key) ? 'OWNED' : formatCoins(SHIPS[key].price);
+        button.classList.toggle('is-active', selected);
+        button.setAttribute('aria-pressed', String(selected));
+      }
+      el.querySelector('[data-specs]').innerHTML = `
+        <dl class="ship-stats">
+          <div><dt>HULL</dt><dd>${ship.hull}</dd></div>
+          <div><dt>SHIELD</dt><dd>${ship.shield}</dd></div>
+          <div><dt>AGILITY</dt><dd>${Math.round(ship.agility * 100)}%</dd></div>
+        </dl>
+        <h3>[F] ${ship.ability.toUpperCase()}</h3>
+        <p>${ship.description}</p>
+        <small>${ship.duration}s ACTIVE · ${ship.cooldown}s COOLDOWN</small>
+        ${endless ? '' : '<p>Spend campaign credits on upgrades between missions.</p>'}`;
+      const purchase = el.querySelector('[data-action="purchase"]');
+      purchase.hidden = !locked;
+      purchase.disabled = coins < ship.price;
+      purchase.querySelector('span').textContent = `BUY · ${formatCoins(ship.price)}`;
+      el.querySelector('[data-action="launch"]').hidden = locked;
+      const cost = locked && coins < ship.price ? `Need ${formatCoins(ship.price - coins)} more coins. ` : '';
+      const save = sessionOnly ? 'Storage unavailable. Purchases last this session.' : 'Unlocks apply to both modes.';
+      el.querySelector('[data-fleet-info]').textContent = `${cost}${formatCoins(COINS.milestone)} coins per 100 points. ${save}`;
+    } else if (name === 'refit') {
+      const loadout = game.player.loadout;
+      const credits = loadout.credits(game.score.score);
+      el.querySelector('[data-next]').textContent = `${loadout.ship.name.toUpperCase()} · NEXT / ${LEVELS[game.level.index + 1].name}`;
+      el.querySelector('[data-balance]').textContent = `${credits} CR AVAILABLE`;
+      for (const button of el.querySelectorAll('[data-upgrade]')) {
+        const rank = loadout.ranks[button.dataset.upgrade];
+        const cost = COSTS[rank];
+        button.querySelector('em').textContent = `${rank}/${COSTS.length}`;
+        button.querySelector('b').textContent = cost ? `${cost} CR` : 'MAX';
+        button.disabled = !cost || cost > credits;
+      }
     } else if (name === 'endless') {
       this._refreshEndlessBest(el);
     } else if (name === 'settings') {
@@ -521,13 +628,14 @@ export class Menu {
     if (endless) {
       const best = score.highs.endless;
       const rows = [
+        ['COINS EARNED', `+${formatCoins(score.runCoins)} · ${formatCoins(score.coins)} TOTAL`],
         ['DISTANCE', `${(st.distance / 1000).toFixed(1)} KM`],
         ['SECTOR REACHED', `${st.sector}`],
         ['SURVIVAL TIME', formatTime(st.time)],
         ['TOP SPEED', `${st.topSpeed} M/S`],
         ['NAV GATES', `${st.gates} (${st.gatesMissed} MISSED)`],
-        ['DOORS · BLOCKADES', `${st.doors} · ${st.blockades}`],
-        ['BARRIERS · CLOSE CALLS', `${st.barriers} · ${st.closeCalls}`],
+        ['PERFECT ARCS · SECTOR GOALS', `${st.arcs} · ${st.goals}`],
+        ['ROTORS · CLOSE CALLS', `${st.rotors} · ${st.closeCalls}`],
         ['SHARDS · MINES', `${st.shards} · ${st.minesDestroyed}`],
         ['ENEMIES DESTROYED', `${st.enemiesDestroyed}`],
         ['BEST', `${(best.distance / 1000).toFixed(1)} KM · ${best.score} PTS`],
@@ -541,6 +649,7 @@ export class Menu {
       return;
     }
     const rows = [
+      ['COINS EARNED', `+${formatCoins(score.runCoins)} · ${formatCoins(score.coins)} TOTAL`],
       ['SURVIVAL TIME', formatTime(st.time)],
       ['LEVEL REACHED', `${st.levelReached} / ${LEVELS.length}`],
       ['ENEMIES DESTROYED', `${st.enemiesDestroyed}`],

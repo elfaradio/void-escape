@@ -82,9 +82,9 @@ function wingTransform(g) {
   return g;
 }
 
-export function buildPlayerShip(mats) {
+export function buildPlayerShip(mats, id, ship) {
   const root = new THREE.Group();
-  root.name = 'VX-07 Vanguard';
+  root.name = ship.name;
 
   const hull = [];
   const dark = [];
@@ -157,18 +157,31 @@ export function buildPlayerShip(mats) {
   cockpitParts.push(helmet);
 
   // ---- Wings ---------------------------------------------------------------------------------
-  const wingOutline = [
-    [0, 0.75],
-    [0.95, 0.2],
-    [2.05, -0.5],
-    [2.22, -0.56],
-    [2.3, -1.02],
-    [1.4, -0.98],
-    [0.7, -1.3],
-    [0, -1.4],
-  ];
+  const wingOutline = {
+    phantom: [
+      [0, 1.12], [0.85, 0.32], [1.95, -0.49], [2.32, -1.52],
+      [1.76, -0.94], [1.4, -0.98], [0.7, -1.3], [0, -1.4],
+    ],
+    vanguard: [
+      [0, 1.6], [1.42, 0.78], [2.18, 0.24], [2.18, -1.08],
+      [1.45, -1.08], [1.45, -1.45], [0, -1.45],
+    ],
+    eclipse: [
+      [0, 0.75], [0.95, 0.2], [2.05, -0.5], [2.22, -0.56],
+      [2.3, -1.02], [1.4, -0.98], [0.7, -1.3], [0, -1.4],
+    ],
+  }[id];
   const wing = wingTransform(scaleUVs(extrude(wingOutline, 0.07, 0.025), 0.35));
   hull.push(wing, mirrorX(wing));
+  if (id === 'vanguard') {
+    const armor = box(0.54, 0.35, 2.35, [1.92, -0.09, 0.76]);
+    const rail = box(0.12, 0.04, 2.05, [1.92, 0.1, 0.76]);
+    hull.push(armor, mirrorX(armor));
+    trim.push(rail, mirrorX(rail));
+  } else if (id === 'phantom') {
+    const canard = wingTransform(extrude([[0, 1.8], [1.15, 0.56], [0, 0.94]], 0.05, 0.01));
+    hull.push(canard, mirrorX(canard));
+  }
 
   const plateOutline = [
     [0.25, 0.42],
@@ -207,7 +220,8 @@ export function buildPlayerShip(mats) {
   const fin = extrude(finOutline, 0.05, 0.015);
   scaleUVs(fin, 0.4);
   fin.rotateY(-Math.PI / 2);
-  fin.rotateZ(-0.38);
+  const cant = id === 'phantom' ? 1.04 : id === 'vanguard' ? 0.1 : 0.38;
+  fin.rotateZ(-cant);
   fin.translate(0.34, topAt(1.4) - 0.04, 0.95);
   hull.push(fin, mirrorX(fin));
 
@@ -294,8 +308,11 @@ export function buildPlayerShip(mats) {
 
   // ---- Build meshes ---------------------------------------------------------------------------------
   const crease = 0.62;
+  const hullMaterial = mats.playerHull.clone();
+  hullMaterial.color.setHex(ship.paint);
+  const hullGeometry = mergeParts(hull, crease);
   const meshes = [
-    new THREE.Mesh(mergeParts(hull, crease), mats.playerHull),
+    new THREE.Mesh(hullGeometry, hullMaterial),
     new THREE.Mesh(mergeParts(dark, crease), mats.playerDark),
     new THREE.Mesh(mergeParts(trim, crease), mats.playerTrim),
     new THREE.Mesh(mergeParts(glowParts), mats.engineGlow),
@@ -369,8 +386,10 @@ export function buildPlayerShip(mats) {
   };
   addLight([-2.37, tipY, 1.0], mats.navRed, new THREE.Color(4, 0.2, 0.15), 'steady', 0.42);
   addLight([2.37, tipY, 1.0], mats.navGreen, new THREE.Color(0.2, 3.5, 0.6), 'steady', 0.42);
-  addLight([0.6, topAt(1.4) + 0.56, 1.98], mats.navWhite, new THREE.Color(3, 3, 3.4), 'strobe', 0.55);
-  addLight([-0.6, topAt(1.4) + 0.56, 1.98], mats.navWhite, new THREE.Color(3, 3, 3.4), 'strobe', 0.55);
+  for (const side of [-1, 1]) {
+    const tip = [side * (0.34 + 0.64 * Math.sin(cant)), topAt(1.4) - 0.04 + 0.64 * Math.cos(cant), 1.98];
+    addLight(tip, mats.navWhite, new THREE.Color(3, 3, 3.4), 'strobe', 0.55);
+  }
   addLight([0, -0.4, 0.4], mats.navRed, new THREE.Color(4, 0.25, 0.2), 'beacon', 0.5);
 
   // ---- Anchors --------------------------------------------------------------------------------------
@@ -380,5 +399,8 @@ export function buildPlayerShip(mats) {
 
   const exhausts = engines.filter((e) => e.main).map((e) => new THREE.Vector3(e.x, e.y, e.z + 0.25));
 
-  return { root, meshes, cannons, flames, flameMaterials: [outerMat, coreMat], navLights, cockpit, exhausts, pilotHideables };
+  return {
+    root, hullMaterial, hullGeometry, meshes, cannons, flames,
+    flameMaterials: [outerMat, coreMat], navLights, cockpit, exhausts, pilotHideables,
+  };
 }

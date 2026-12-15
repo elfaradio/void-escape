@@ -52,6 +52,10 @@ export class ParticleSystem {
     this.alpha0 = new Float32Array(capacity);
 
     const geo = new THREE.BufferGeometry();
+    // Index the live slots in the ring buffer so simulation and drawing skip empty slots.
+    this.liveSlots = new THREE.BufferAttribute(new Uint16Array(capacity), 1).setUsage(THREE.DynamicDrawUsage);
+    geo.setIndex(this.liveSlots);
+    geo.setDrawRange(0, 0);
     this.posAttr = new THREE.BufferAttribute(this.positions, 3).setUsage(THREE.DynamicDrawUsage);
     this.colAttr = new THREE.BufferAttribute(this.colors, 3).setUsage(THREE.DynamicDrawUsage);
     this.sizeAttr = new THREE.BufferAttribute(this.sizes, 1).setUsage(THREE.DynamicDrawUsage);
@@ -60,6 +64,7 @@ export class ParticleSystem {
     geo.setAttribute('color', this.colAttr);
     geo.setAttribute('aSize', this.sizeAttr);
     geo.setAttribute('aAlpha', this.alphaAttr);
+    this.dynamicAttributes = [this.posAttr, this.colAttr, this.sizeAttr, this.alphaAttr];
 
     this.material = new THREE.ShaderMaterial({
       uniforms: { uScale: { value: 500 } },
@@ -127,6 +132,7 @@ export class ParticleSystem {
   emit(x, y, z, vx, vy, vz, life, s0, s1, r0, g0, b0, r1, g1, b1, drag = 0, alpha = 1) {
     const i = this.cursor;
     this.cursor = (this.cursor + 1) % this.limit;
+    if (this.life[i] <= 0) this.liveSlots.array[this.alive++] = i;
     const i3 = i * 3;
     this.positions[i3] = x;
     this.positions[i3 + 1] = y;
@@ -151,26 +157,37 @@ export class ParticleSystem {
   }
 
   setLimit(limit) {
-    this.limit = Math.max(64, Math.min(limit, this.capacity));
+    this.limit = Math.min(this.capacity, Math.max(64, Math.floor(limit)));
     if (this.cursor >= this.limit) this.cursor = 0;
-    for (let i = this.limit; i < this.capacity; i++) {
-      this.life[i] = 0;
-      this.sizes[i] = 0;
+    const slots = this.liveSlots.array;
+    let count = 0;
+    for (let j = 0; j < this.alive; j++) {
+      const i = slots[j];
+      if (i < this.limit) slots[count++] = i;
+      else this.life[i] = 0;
     }
+    this.alive = count;
+    this.points.geometry.setDrawRange(0, count);
+    this.liveSlots.needsUpdate = true;
   }
 
   update(dt) {
-    const n = this.capacity;
+    if (!this.alive) return;
+    const slots = this.liveSlots.array;
+    let first = this.capacity;
+    let last = 0;
     let alive = 0;
-    for (let i = 0; i < n; i++) {
-      if (this.life[i] <= 0) continue;
+    for (let j = 0; j < this.alive; j++) {
+      const i = slots[j];
       this.life[i] -= dt;
       if (this.life[i] <= 0) {
         this.sizes[i] = 0;
         this.alphas[i] = 0;
         continue;
       }
-      alive++;
+      slots[alive++] = i;
+      first = Math.min(first, i);
+      last = Math.max(last, i);
       const i3 = i * 3;
       const t = 1 - this.life[i] / this.maxLife[i];
       const d = this.drag[i] > 0 ? Math.exp(-this.drag[i] * dt) : 1;
@@ -188,16 +205,22 @@ export class ParticleSystem {
       const fadeOut = 1 - t;
       this.alphas[i] = this.alpha0[i] * fadeIn * fadeOut * fadeOut;
     }
-    if (alive > 0 || this.alive > 0) {
-      this.posAttr.needsUpdate = true;
-      this.colAttr.needsUpdate = true;
-      this.sizeAttr.needsUpdate = true;
-      this.alphaAttr.needsUpdate = true;
-    }
     this.alive = alive;
+    this.points.geometry.setDrawRange(0, alive);
+    if (!alive) return;
+    this.liveSlots.clearUpdateRanges();
+    this.liveSlots.addUpdateRange(0, alive);
+    this.liveSlots.needsUpdate = true;
+    for (const attr of this.dynamicAttributes) {
+      attr.clearUpdateRanges();
+      attr.addUpdateRange(first * attr.itemSize, (last - first + 1) * attr.itemSize);
+      attr.needsUpdate = true;
+    }
   }
 
   clear() {
+    this.cursor = 0;
+    this.points.geometry.setDrawRange(0, 0);
     this.life.fill(0);
     this.sizes.fill(0);
     this.alphas.fill(0);
@@ -239,6 +262,11 @@ export class Effects {
     this.smoke = new ParticleSystem(Math.floor(capacity * 0.4), false);
     scene.add(this.additive.points, this.smoke.points);
     this.quality = 1;
+    this.debris = [];
+    this.debrisCursor = 0;
+    this.debrisMaterial = new THREE.MeshStandardMaterial({
+      color: 0x534645, metalness: 0.65, roughness: 0.68, emissive: 0x481305,
+    });
 
     // pooled explosion lights (always in the scene so the shader light count never changes)
     this.lights = [];
@@ -375,6 +403,58 @@ export class Effects {
     light.distance = distance;
   }
 
+  breakApart(ship, velocity) {
+    ship.model.updateWorldMatrix(true, false);
+    for (const { geometry, center } of ship.fragments) {
+      let piece = this.debris[this.debrisCursor];
+      if (!piece) {
+        const mesh = new THREE.Mesh(geometry, this.debrisMaterial);
+        this.scene.add(mesh);
+        piece = { mesh, velocity: new THREE.Vector3(), spin: new THREE.Vector3() };
+        this.debris.push(piece);
+      }
+      this.debrisCursor = (this.debrisCursor + 1) % 42;
+      const mesh = piece.mesh;
+      mesh.geometry = geometry;
+      mesh.visible = true;
+      ship.model.matrixWorld.decompose(mesh.position, mesh.quaternion, mesh.scale);
+      mesh.position.copy(center).applyMatrix4(ship.model.matrixWorld);
+      piece.velocity.copy(center).applyQuaternion(mesh.quaternion).normalize().multiplyScalar(7);
+      randomOnSphere(_dir);
+      piece.velocity.addScaledVector(_dir, 5);
+      if (velocity) piece.velocity.addScaledVector(velocity, 0.4);
+      piece.velocity.z += 10;
+      piece.spin.set(_dir.x, _dir.y, _dir.z).multiplyScalar(4);
+      piece.size = mesh.scale.x;
+      piece.life = 1.3 + Math.random() * 1.2;
+      piece.trail = 0;
+    }
+  }
+
+  updateDebris(dt) {
+    for (const piece of this.debris) {
+      const { mesh, velocity, spin } = piece;
+      if (!mesh.visible) continue;
+      piece.life -= dt;
+      if (piece.life <= 0) {
+        mesh.visible = false;
+        continue;
+      }
+      mesh.position.addScaledVector(velocity, dt);
+      mesh.rotateX(spin.x * dt);
+      mesh.rotateY(spin.y * dt);
+      mesh.rotateZ(spin.z * dt);
+      mesh.scale.setScalar(piece.size * Math.min(1, piece.life * 2));
+      piece.trail -= dt;
+      if (piece.trail <= 0) {
+        piece.trail = 0.05 / this.quality;
+        const { x, y, z } = mesh.position;
+        this.additive.emit(x, y, z, 0, 0, 0, 0.32, 0.7, 0.06, 5, 1.8, 0.3, 1, 0.1, 0, 0, 0.9);
+        this.damageSmoke(mesh.position, 0, false);
+      }
+    }
+  }
+
   /** Small burst of sparks at a projectile impact. */
   hitSparks(p, r = 3, g = 2, b = 1, count = 8, vz = 0) {
     const A = this.additive;
@@ -467,6 +547,7 @@ export class Effects {
   }
 
   update(dt, camera, bufferHeight) {
+    this.updateDebris(dt);
     const scale = bufferHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
     this.additive.material.uniforms.uScale.value = scale;
     this.smoke.material.uniforms.uScale.value = scale;
@@ -495,6 +576,7 @@ export class Effects {
 
   clear() {
     this.additive.clear();
+    for (const piece of this.debris) piece.mesh.visible = false;
     this.smoke.clear();
     for (const r of this.rings) {
       r.life = 0;

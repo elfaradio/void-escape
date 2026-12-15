@@ -177,6 +177,7 @@ export class PowerUpManager {
     for (const p of this.items) {
       if (!p.active) continue;
       p.age += dt;
+      const previousZ = p.position.z;
       p.position.addScaledVector(p.velocity, dt);
       p.position.z += worldSpeed * dt;
       p.velocity.multiplyScalar(Math.exp(-1.2 * dt));
@@ -184,14 +185,16 @@ export class PowerUpManager {
       // magnetic pull when the ship is near
       if (inPlay && player.alive) {
         _v.subVectors(ppos, p.position);
+        // At boosted speed a pickup can cross the whole collection sphere in one frame.
+        const gap = ppos.z - THREE.MathUtils.clamp(ppos.z, previousZ, p.position.z);
+        if (_v.x * _v.x + _v.y * _v.y + gap * gap < 2.4 * 2.4) {
+          this.collect(p);
+          continue;
+        }
         const d = _v.length();
         if (d < 9 && p.position.z > -14) {
           p.magnet = Math.min(1, p.magnet + dt * 3);
           p.position.addScaledVector(_v.normalize(), Math.min(d, (12 + 50 * p.magnet) * dt));
-        }
-        if (d < 2.4) {
-          this.collect(p);
-          continue;
         }
       }
 

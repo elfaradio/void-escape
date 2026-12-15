@@ -8,7 +8,7 @@
 > Tharsis Gate — and jump to hyperspace.*
 
 Two ways to play: a **five-level campaign**, each level with its own mission, and an
-**Endless Run**, an infinite obstacle course that keeps getting faster and harder to handle.
+**Endless Run**, an open flight course with rising speed and rotating sector goals.
 
 Every ship, asteroid, planet, nebula, texture, sound effect and music track in the game is
 **generated procedurally at runtime**. No external art or audio files are needed, and the game
@@ -62,6 +62,7 @@ level's mission (shown under the level name at the top of the screen).
 | **Shift** | Boost (drains energy) |
 | **Q / E** | Barrel roll left / right (enemy bolts pass through you while rolling) |
 | **R** | Toggle the energy shield |
+| **F** | Activate your ship’s ability |
 | **C** | Cycle camera: chase → cockpit → cinematic |
 | **Esc / P** | Pause / resume |
 | **M** | Mute / unmute |
@@ -69,6 +70,13 @@ level's mission (shown under the level name at the top of the screen).
 Menus can be driven with the keyboard (↑ ↓, Enter, Esc) or the mouse.
 
 ### Ship systems
+
+Eclipse is free and can slow time. Phantom costs 2,500,000 coins and can cloak.
+Vanguard costs 5,000,000 coins and has a reinforced shield. Earn 2,000 coins per
+100 points in either mode. Coins and unlocks are saved in this browser.
+Campaign refits use separate credits earned at one per 500 points.
+
+Starting values for Eclipse are listed below.
 
 | System | Start | Notes |
 | --- | --- | --- |
@@ -102,9 +110,8 @@ The Gauntlet, the Minefield and Endless Run use these course elements:
 | **Laser fence** (sweeping red beams) | Watch the rhythm and pass where the beam isn't. |
 | **Gold shards** | Fly through the trails for points and a little energy. |
 | **Proximity mine** (spiked sphere, blinking light) | Beeps when it arms. Shoot it first; it sets off nearby mines. |
-| **Blast door** (armoured wall, yellow hazard seam) *Endless Run* | Solid from edge to edge. Shoot every lock on the seam and the halves slide apart. Reach it closed and you smash into it. |
-| **Blockade ship** (gunship in an orange-shielded opening) *Endless Run* | Its shield seals the only opening and it shoots back. Destroy it, then fly through. |
-| **Moving barrier** *Endless Run* | An energy barrier whose opening slides side to side or up and down. Follow it. |
+| **Comet Arc** (violet rings) *Endless Run* | Follow the shard trail through all three rings for 25,000 coins. |
+| **Paired gates** *Endless Run* | Choose gold for 15,000 coins or blue for 20 hull and an ability recharge. |
 | **Laser rotor** (magenta blades in a ring) *Endless Run* | Spinning blades through a hub. Pass between them, away from the hub. |
 
 Squeezing past a laser fence or rotor blade by a hair scores a **close call** bonus.
@@ -124,8 +131,6 @@ Squeezing past a laser fence or rotor blade by a hair scores a **close call** bo
 | Energy barrier threaded | 100 |
 | Gold shard | 10 |
 | Mine destroyed | 60 |
-| Blast-door lock destroyed / door breached | 40 / 200 |
-| Blockade ship destroyed | 400 |
 | Laser rotor passed | 100 |
 | Close call (fence or rotor) | 50 |
 | Data core recovered | 300 |
@@ -166,33 +171,18 @@ Game over offers **Retry from checkpoint**, **Restart campaign** or **Main menu*
 
 ### Endless Run
 
-Start it from the main menu. It's an endless runner through all five backdrops: gates,
-barriers, fences, shards and mines, with hostiles joining from sector 2. Each sector lasts
-70 seconds. Clearing one gives a bonus, then a hyperspace jump into the next, which is denser.
-You have one life, and the HUD shows the distance flown.
+Survive 70 seconds per sector on one life. Asteroids approach in groups of three
+from sector 1. Steer out of their path or shoot a gap before impact. The groups
+get closer together as you progress. Each sector offers a 40,000-coin
+bonus for passing six gates, collecting 20 shards, or completing a perfect
+Comet Arc. Check the HUD for the current goal. Enemy patrols join in sector 2
+and spinning rotors appear from sector 3.
 
-**Obstacles you have to act on** arrive one at a time, each with a hint the first time:
+Each shard earns 1,000 coins. Collect six in a chain to trigger Shard Rush
+for eight seconds of magnetic shard collection and double points.
 
-| Arrives | Obstacle |
-| --- | --- |
-| Sector 1, ~10 s | **Blast door**: shoot its locks (1 lock early, up to 3 later) |
-| Sector 1, ~28 s | **Moving barrier** |
-| Sector 1, ~46 s | **Blockade ship**: destroy it to open the barrier (tougher and faster-firing later) |
-| Sector 2, ~8 s | **Laser rotor** (2 blades, 3 blades and faster spin later) |
-
-**Speed never stops climbing.** The cruise speed rises with total run time (not per sector)
-from about 1100 m/s to a cap of about 2800 m/s, with a "VELOCITY UP" call-out every step. On
-Normal it reaches roughly 1400 m/s after sector 1, 1900 after sector 2, 2300 after sector 3
-and the cap during sector 5 (Easy climbs 25% slower, Hard 25% faster). The faster you go, the
-harder the ship is to hold:
-
-- the stick responds more slowly and the ship keeps sliding after you let go,
-- turbulence pushes it around, so you keep correcting,
-- the airframe buffets, the camera rumbles, the engine pitch climbs and the screen edges blur.
-
-The HUD's speed readout turns orange, then red at the cap, and the **HANDLING** line reads
-NOMINAL → LOOSE → TURBULENT → CRITICAL. Top lateral speed rises a little, so dodging is still
-possible at full speed.
+Cruise speed climbs from 1,008 to 2,208 m/s. Steering stays responsive as
+the pace increases. Release boost to give yourself more time to line up a turn.
 
 ### Difficulty
 
@@ -210,10 +200,10 @@ also sets how quickly the Endless Run speed climbs.
   banking and barrel rolls.
 - Three enemy classes with state-machine AI, plus a multi-phase boss with destructible weak points.
 - Five campaign missions (collect, obstacle course, combat, minefield salvage, boss) and an
-  Endless Run whose speed climbs all run long while the handling loosens.
+  Endless Run with steady steering and a gradual speed increase.
 - Obstacle course: nav gates with streak bonuses, hexagon force-field barriers, sweeping laser
   fences, instanced shard trails, and proximity mines that set off chain reactions. Endless Run
-  adds shoot-to-open blast doors, blockade ships, moving barriers and spinning laser rotors.
+  adds curved ring courses, paired reward gates and spinning laser rotors.
 - Five procedural backdrops built from a 12 000-star celestial sphere with a galactic band, a nebula sky baked
   into a cube map, volumetric-looking nebula clouds, shader planets with atmospheres and rings,
   a distant asteroid belt, the station wreck, an enemy fleet, lightning storms and a hyperspace portal.

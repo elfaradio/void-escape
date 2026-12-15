@@ -118,6 +118,8 @@ function sweptHit(ax, ay, az, bx, by, bz, cx, cy, cz, r) {
 }
 
 const _hit = new THREE.Vector3();
+const _relativeStart = new THREE.Vector3();
+const _playerStep = new THREE.Vector3();
 
 export class CollisionSystem {
   /** @param {import('../core/Game.js').Game} game */
@@ -151,7 +153,7 @@ export class CollisionSystem {
       game.projectiles.forEach('bolt', (p) => this.testHostile(p));
       game.projectiles.forEach('orb', (p) => this.testHostile(p));
       game.projectiles.forEach('torpedo', (p) => this.testHostile(p));
-      this.testPlayerBody();
+      if (player.alive) this.testPlayerBody(dt);
     }
   }
 
@@ -317,6 +319,7 @@ export class CollisionSystem {
     if (p.evaded) return;
     const game = this.game;
     const player = game.player;
+    if (player.cloaked) return;
     if (player.shielded) {
       const c = player.shieldCollider;
       const t = sweptHit(p.px, p.py, p.pz, p.x, p.y, p.z, c.world.x, c.world.y, c.world.z, c.r + p.radius);
@@ -343,19 +346,20 @@ export class CollisionSystem {
     }
   }
 
-  testPlayerBody() {
+  testPlayerBody(dt) {
     const game = this.game;
     const player = game.player;
     const pp = player.position;
-    const shielded = player.shielded;
-    const sr = player.shieldCollider.r;
-
-    // asteroids near the ship
+    // A boosted rock can cross the entire ship between frames. Include
+    // rocks already behind us and sweep in the ship's frame of reference.
     const pad = this.maxAsteroidRadius + 3.5;
-    this.grid.query(pp.x - pad, pp.y - pad, pp.z - pad, pp.x + pad, pp.y + pad, pp.z + pad, this.candidates);
+    const travel = game.worldSpeed * dt;
+    _playerStep.subVectors(pp, player.previousPosition);
+    this.grid.query(pp.x - pad, pp.y - pad, pp.z - pad, pp.x + pad, pp.y + pad, pp.z + pad + travel, this.candidates);
     for (const a of this.candidates) {
       if (!a.active) continue;
-      if (this.overlapsPlayer(a.position, a.radius, shielded, sr)) {
+      _relativeStart.addVectors(a.previous, _playerStep);
+      if (this.overlapsPlayer(a.position, a.radius, _relativeStart)) {
         _hit.copy(a.position);
         player.applyDamage(20, _hit, 'collision');
         game.asteroids.destroy(a, false);
@@ -365,7 +369,7 @@ export class CollisionSystem {
     // enemy ships
     for (const e of game.enemies.active) {
       if (Math.abs(e.position.z - pp.z) > e.radius + 4) continue;
-      if (this.overlapsPlayer(e.position, e.radius * 0.85, shielded, sr)) {
+      if (this.overlapsPlayer(e.position, e.radius * 0.85)) {
         _hit.copy(e.position);
         player.applyDamage(25, _hit, 'collision');
         game.camera.addTrauma(0.45);
@@ -374,16 +378,17 @@ export class CollisionSystem {
     }
   }
 
-  overlapsPlayer(center, radius, shielded, shieldR) {
+  overlapsPlayer(center, radius, start = center) {
     const player = this.game.player;
-    if (shielded) {
-      const r = shieldR + radius;
-      return center.distanceToSquared(player.shieldCollider.world) < r * r;
-    }
+    if (player.shielded) return this.hitsCollider(start, center, radius, player.shieldCollider);
     for (const c of player.colliders) {
-      const r = c.r + radius;
-      if (center.distanceToSquared(c.world) < r * r) return true;
+      if (this.hitsCollider(start, center, radius, c)) return true;
     }
     return false;
+  }
+
+  hitsCollider(a, b, radius, collider) {
+    const c = collider.world;
+    return sweptHit(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, radius + collider.r) >= 0;
   }
 }

@@ -37,6 +37,7 @@ const CinematicShader = {
     uFade: { value: 0 },
     uFadeColor: { value: new THREE.Vector3(0, 0, 0) },
     uGrain: { value: 0.03 },
+    uCalm: { value: false },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -51,6 +52,7 @@ const CinematicShader = {
     uniform float uTime, uExposure, uSaturation, uContrast, uVignette, uDamage;
     uniform float uAberration, uWarp, uFade, uGrain;
     uniform vec3 uTint, uLift, uFadeColor;
+    uniform bool uCalm;
     varying vec2 vUv;
     ${HASH}
 
@@ -75,9 +77,13 @@ const CinematicShader = {
       // Radial chromatic aberration (stronger at the edges, boost and warp).
       float ca = uAberration * (0.35 + r) + uWarp * 0.012 * r;
       vec3 col;
-      col.r = texture2D(tDiffuse, uv + d * ca).r;
-      col.g = texture2D(tDiffuse, uv).g;
-      col.b = texture2D(tDiffuse, uv - d * ca).b;
+      if (uCalm) {
+        col = texture2D(tDiffuse, uv).rgb;
+      } else {
+        col.r = texture2D(tDiffuse, uv + d * ca).r;
+        col.g = texture2D(tDiffuse, uv).g;
+        col.b = texture2D(tDiffuse, uv - d * ca).b;
+      }
 
       // Radial zoom blur while jumping to hyperspace.
       if (uWarp > 0.01) {
@@ -102,13 +108,18 @@ const CinematicShader = {
       col = col * uTint + uLift;
 
       // Vignette and damage vignette.
-      float vig = smoothstep(1.1, 0.3, r);
+      float vig = 1.0 - smoothstep(0.3, 1.1, r);
       col *= mix(1.0, vig, uVignette);
       float edge = smoothstep(0.32, 0.95, r);
       col = mix(col, vec3(0.62, 0.02, 0.04), edge * uDamage);
 
       // Film grain + fade to black / white.
-      col += (hash12(gl_FragCoord.xy + fract(uTime * 7.0) * 1000.0) - 0.5) * uGrain;
+      if (uCalm) {
+        // Keep the dark hull readable while rolling off bright engines and particles.
+        col = col / (1.0 + 0.26 * max(col, vec3(0.0)));
+      } else {
+        col += (hash12(gl_FragCoord.xy + fract(uTime * 7.0) * 1000.0) - 0.5) * uGrain;
+      }
       col = mix(col, uFadeColor, clamp(uFade, 0.0, 1.0));
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     }
@@ -133,7 +144,7 @@ export class Renderer {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NoToneMapping; // done in CinematicShader
     this.renderer.setClearColor(0x000000, 1);
-    this.renderer.info.autoReset = true;
+    this.renderer.info.autoReset = false;
 
     this.scene = null;
     this.camera = null;
@@ -143,9 +154,13 @@ export class Renderer {
     this.width = window.innerWidth;
     this.height = window.innerHeight;
     this.pixelRatio = 1;
+    this.reducedLoad = false;
+    this.slowTime = 0;
+    this.fastTime = 0;
 
     /** Post-processing state; gameplay code writes here, render() uploads it. */
     this.fx = {
+      calm: false,
       exposure: 1,
       saturation: 1.08,
       contrast: 1.06,
@@ -172,29 +187,44 @@ export class Renderer {
     this.buildComposer();
   }
 
+  // Allow isolated stalls during loading. Require sustained headroom before
+  // restoring the selected preset, to avoid resizing on every frame-rate dip.
+  adaptToFrameRate(dt, fps, flying) {
+    const active = this.fx.calm && flying;
+    this.slowTime = active && fps < 38 ? this.slowTime + dt : 0;
+    this.fastTime = active && fps > 57 ? this.fastTime + dt : 0;
+    const reduce = this.fx.calm && (this.reducedLoad ? this.fastTime < 12 : this.slowTime >= 2);
+    if (reduce === this.reducedLoad) return;
+    this.reducedLoad = reduce;
+    this.slowTime = this.fastTime = 0;
+    this.buildComposer();
+  }
+
+  get targetRatio() {
+    const preset = this.settings.preset;
+    const ratio = Math.min(window.devicePixelRatio || 1, preset.maxPixelRatio) * this.settings.get('resolutionScale');
+    return Math.max(0.5, this.reducedLoad ? Math.min(0.8, ratio * 0.75) : ratio);
+  }
+
   /** (Re)creates the composer — called at start-up and when quality changes. */
   buildComposer() {
     const preset = this.settings.preset;
     if (this.composer) {
-      this.composer.renderTarget1.dispose();
-      this.composer.renderTarget2.dispose();
+      this.composer.dispose();
       this.bloomPass?.dispose();
       this.finalPass?.dispose?.();
     }
 
     this.width = window.innerWidth;
     this.height = window.innerHeight;
-    this.pixelRatio = Math.max(
-      0.5,
-      Math.min(window.devicePixelRatio || 1, preset.maxPixelRatio) * this.settings.get('resolutionScale'),
-    );
+    this.pixelRatio = this.targetRatio;
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(this.width, this.height, false);
 
     const target = new THREE.WebGLRenderTarget(
       Math.floor(this.width * this.pixelRatio),
       Math.floor(this.height * this.pixelRatio),
-      { type: THREE.HalfFloatType, samples: preset.msaa },
+      { type: THREE.HalfFloatType, samples: this.reducedLoad ? 0 : preset.msaa },
     );
     target.texture.name = 'VoidEscape.HDR';
 
@@ -219,13 +249,9 @@ export class Renderer {
   }
 
   resize() {
-    const preset = this.settings.preset;
     this.width = window.innerWidth;
     this.height = window.innerHeight;
-    this.pixelRatio = Math.max(
-      0.5,
-      Math.min(window.devicePixelRatio || 1, preset.maxPixelRatio) * this.settings.get('resolutionScale'),
-    );
+    this.pixelRatio = this.targetRatio;
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(this.width, this.height, false);
     this.composer.setPixelRatio(this.pixelRatio);
@@ -244,9 +270,10 @@ export class Renderer {
     const u = this.finalPass.uniforms;
     const fx = this.fx;
     u.uTime.value = time;
-    u.uExposure.value = fx.exposure;
-    u.uSaturation.value = fx.saturation;
-    u.uContrast.value = fx.contrast;
+    u.uCalm.value = fx.calm;
+    u.uExposure.value = fx.exposure * (fx.calm ? 0.78 : 1);
+    u.uSaturation.value = fx.calm ? 0.92 : fx.saturation;
+    u.uContrast.value = fx.calm ? 1 : fx.contrast;
     u.uTint.value.copy(fx.tint);
     u.uLift.value.copy(fx.lift);
     u.uVignette.value = fx.vignette;
@@ -256,7 +283,9 @@ export class Renderer {
     u.uFade.value = fx.fade;
     u.uFadeColor.value.copy(fx.fadeColor);
     u.uGrain.value = fx.grain;
+    this.bloomPass.enabled = this.settings.preset.bloom && !fx.calm;
     this.bloomPass.strength = fx.bloomStrength;
+    this.renderer.info.reset();
     this.composer.render(dt);
   }
 }

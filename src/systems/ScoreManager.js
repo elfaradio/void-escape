@@ -4,7 +4,14 @@
  * Score, the temporary x2 multiplier, combat statistics for the results
  * screens and the persistent high score (localStorage).
  */
+import { SHIPS } from './Loadout.js';
+
 const HIGH_SCORE_KEYS = { campaign: 'void-escape.highscore.v1', endless: 'void-escape.endless.v1' };
+const FLEET_KEY = 'void-escape.fleet.v1';
+export const COINS = { milestone: 2_000, shard: 1_000, gate: 15_000, arc: 25_000, goal: 40_000 };
+const POINTS_PER_MILESTONE = 100;
+const coinFormat = new Intl.NumberFormat('en-US');
+export const formatCoins = amount => coinFormat.format(amount);
 
 export const SCORE_VALUES = {
   scout: 100,
@@ -52,6 +59,12 @@ export class ScoreManager {
     /** Separate records for the campaign and the Endless Run. */
     this.highs = { campaign: readHighScore('campaign'), endless: readHighScore('endless') };
     this.mode = 'campaign';
+    this.coins = 0;
+    this.pendingCoins = 0;
+    this.saveTimer = 0;
+    this.owned = new Set(['eclipse']);
+    this.sessionOnly = false;
+    this.loadFleet();
     this.listeners = [];
     this.reset();
   }
@@ -67,7 +80,10 @@ export class ScoreManager {
   }
 
   reset() {
+    this.flushCoins();
     this.score = 0;
+    this.runCoins = 0;
+    this.paidMilestones = 0;
     this.multiplierTime = 0;
     this.newHighScore = false;
     this.newBestDistance = false;
@@ -85,6 +101,8 @@ export class ScoreManager {
       levelReached: 1,
       gates: 0,
       gatesMissed: 0,
+      arcs: 0,
+      goals: 0,
       barriers: 0,
       shards: 0,
       minesDestroyed: 0,
@@ -116,14 +134,79 @@ export class ScoreManager {
     this.multiplierTime = Math.max(this.multiplierTime, seconds);
   }
 
+  loadFleet() {
+    if (this.sessionOnly) return;
+    try {
+      const raw = localStorage.getItem(FLEET_KEY);
+      if (!raw) return;
+      const data = JSON.parse(raw);
+      // Old wallets used single-coin shard payouts. Convert once on the next save.
+      const balance = data?.version === 2 ? data.coins : data?.coins * 1_000;
+      if (Number.isSafeInteger(balance) && balance >= 0) this.coins = balance + this.pendingCoins;
+      if (Array.isArray(data?.owned)) {
+        for (const id of data.owned) if (Object.hasOwn(SHIPS, id)) this.owned.add(id);
+      }
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) this.sessionOnly = true;
+    }
+  }
+
+  saveFleet() {
+    if (this.sessionOnly) return;
+    try {
+      // Store ownership and the matching balance together.
+      localStorage.setItem(FLEET_KEY, JSON.stringify({ version: 2, coins: this.coins, owned: [...this.owned] }));
+    } catch {
+      this.sessionOnly = true;
+    }
+  }
+
+  purchaseShip(id) {
+    this.flushCoins();
+    this.loadFleet();
+    if (!Object.hasOwn(SHIPS, id) || this.owned.has(id)) return false;
+    const price = SHIPS[id].price;
+    if (price > this.coins) return false;
+    this.coins -= price;
+    this.owned.add(id);
+    this.saveFleet();
+    return true;
+  }
+
+  earnCoins(amount) {
+    if (!Number.isSafeInteger(amount) || amount <= 0) return;
+    this.coins += amount;
+    this.runCoins += amount;
+    this.pendingCoins += amount;
+  }
+
+  // A shard trail can award several pickups per frame. Batch synchronous storage writes.
+  flushCoins() {
+    if (!this.pendingCoins) return;
+    this.loadFleet();
+    this.pendingCoins = 0;
+    this.saveTimer = 0;
+    this.saveFleet();
+  }
+
   /** Adds points (multiplied) and returns the amount actually awarded. */
   add(points, { multiply = true } = {}) {
     const value = Math.round(points * (multiply ? this.multiplier : 1));
     this.score += value;
+    // Restoring a checkpoint rolls score back, but the same milestones pay only once.
+    const milestones = Math.floor(this.score / POINTS_PER_MILESTONE);
+    if (milestones > this.paidMilestones) {
+      this.earnCoins((milestones - this.paidMilestones) * COINS.milestone);
+      this.paidMilestones = milestones;
+    }
     return value;
   }
 
   update(dt, inPlay) {
+    if (this.pendingCoins) {
+      this.saveTimer += dt;
+      if (this.saveTimer >= 0.75) this.flushCoins();
+    }
     if (!inPlay) return;
     this.stats.time += dt;
     this.multiplierTime = Math.max(0, this.multiplierTime - dt);
@@ -131,6 +214,7 @@ export class ScoreManager {
 
   /** Persists the high score if beaten. Returns true for a new record. */
   commit() {
+    this.flushCoins();
     const high = this.high;
     const endless = this.mode === 'endless';
     const better = this.score > high.score || (endless && this.stats.distance > high.distance);

@@ -267,7 +267,7 @@ export class Starfield {
    * @param {number} bufferHeight drawing-buffer height (for point scaling)
    * @param {number} pixelRatio
    */
-  update(dt, camera, speed, boost, time, bufferHeight, pixelRatio) {
+  update(dt, camera, speed, boost, time, bufferHeight, pixelRatio, calm = false) {
     // Celestial sphere is centred on the camera = at infinity.
     this.stars.position.copy(camera.position);
     this.starMaterial.uniforms.uTime.value = time;
@@ -281,9 +281,10 @@ export class Starfield {
     const lu = this.linesMaterial.uniforms;
     this.lineOffset = (this.lineOffset + speed * 2.2 * dt) % 100000;
     lu.uOffset.value = this.lineOffset;
-    lu.uLength.value = 6 + speed * 0.22 * boost;
-    lu.uOpacity.value = boost;
+    const streak = calm ? boost * 0.18 : Math.max(boost, THREE.MathUtils.smoothstep(speed, 32, 120) * 0.65);
+    lu.uLength.value = 6 + speed * 0.22 * streak;
+    lu.uOpacity.value = streak;
     lu.uCenter.value.set(camera.position.x * 0.5, camera.position.y * 0.5);
-    this.speedLines.visible = boost > 0.01;
+    this.speedLines.visible = streak > 0.01;
   }
 }

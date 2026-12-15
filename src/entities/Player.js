@@ -20,6 +20,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { buildPlayerShip } from '../models/PlayerShipModel.js';
+import { Loadout, SHIPS } from '../systems/Loadout.js';
 import { createShieldMaterial } from '../models/Materials.js';
 import { damp, clamp, Easing } from '../utils/MathUtils.js';
 
@@ -61,7 +62,12 @@ export class Player {
     this.group.add(this.pivot);
     game.scene.add(this.group);
 
-    this.ship = buildPlayerShip(game.materials);
+    this.loadout = new Loadout();
+    this.ships = new Map();
+    this.ship = buildPlayerShip(game.materials, this.loadout.id, this.loadout.ship);
+    this.ships.set(this.loadout.id, this.ship);
+    this.lastSeen = new THREE.Vector3();
+    this.cloakOutline = null;
     this.pivot.add(this.ship.root);
     this.customModel = null;
 
@@ -83,6 +89,7 @@ export class Player {
     this.group.add(this.engineLight);
 
     this.velocity = new THREE.Vector3();
+    this.previousPosition = new THREE.Vector3();
     this.colliders = [
       { local: new THREE.Vector3(0, 0, -0.4), r: 1.05, world: new THREE.Vector3() },
       { local: new THREE.Vector3(1.6, -0.15, 1.0), r: 0.6, world: new THREE.Vector3() },
@@ -94,11 +101,78 @@ export class Player {
     this.reset();
   }
 
+  selectShip(id) {
+    if (!Object.hasOwn(SHIPS, id) || id === this.loadout.id) return;
+    if (!this.ships.has(id)) this.ships.set(id, buildPlayerShip(this.game.materials, id, SHIPS[id]));
+    this.pivot.remove(this.ship.root);
+    this.ship = this.ships.get(id);
+    this.loadout.id = id;
+    this.pivot.add(this.ship.root);
+    if (id === 'phantom' && !this.cloakOutline) {
+      // Leave the pilot a faint outline for steering between obstacles.
+      this.cloakOutline = new THREE.LineSegments(
+        new THREE.EdgesGeometry(this.ship.hullGeometry, 25),
+        new THREE.LineBasicMaterial({ color: 0x66faff, transparent: true, opacity: 0.36, depthWrite: false }),
+      );
+      this.pivot.add(this.cloakOutline);
+    }
+    this.reset();
+  }
+
+  buyUpgrade(key) {
+    const oldHull = this.loadout.hull;
+    const oldShield = this.loadout.shield;
+    if (!this.loadout.buy(key, this.game.score.score)) return false;
+    this.hull += this.loadout.hull - oldHull;
+    this.shield += this.loadout.shield - oldShield;
+    this.abilityCooldown = Math.min(this.abilityCooldown, this.loadout.cooldown);
+    return true;
+  }
+
+  get hullFraction() {
+    return this.hull / this.loadout.hull;
+  }
+
+  get cloaked() {
+    return this.abilityTime > 0 && this.loadout.id === 'phantom';
+  }
+
+  get targetPosition() {
+    return this.cloaked ? this.lastSeen : this.position;
+  }
+
+  get reinforced() {
+    return this.abilityTime > 0 && this.loadout.id === 'vanguard';
+  }
+
+  get distorting() {
+    return this.abilityTime > 0 && this.loadout.id === 'eclipse';
+  }
+
+  updateAbility(dt, controllable) {
+    this.abilityTime = Math.max(0, this.abilityTime - dt);
+    this.abilityCooldown = Math.max(0, this.abilityCooldown - dt);
+    if (!controllable || !this.game.input.wasPressed('ability')) return;
+    if (this.abilityCooldown > 0) {
+      this.game.audio.playDenied();
+      return;
+    }
+    this.lastSeen.copy(this.position);
+    this.abilityTime = this.loadout.ship.duration;
+    this.abilityCooldown = this.loadout.cooldown;
+    this.game.audio.playShieldUp();
+    this.game.effects.shockwave(this.position, 6, new THREE.Color(0.5, 2, 4));
+  }
+
   /** Restores the ship to its launch state (used on restart). */
   reset() {
-    this.hull = 100;
+    this.abilityCooldown = 0;
+    this.abilityTime = 0;
+    this.hull = this.loadout.hull;
+    this.ship.root.visible = true;
+    if (this.cloakOutline) this.cloakOutline.visible = false;
     this.sinceHit = 0;
-    this.shield = 100;
+    this.shield = this.loadout.shield;
     this.energy = 100;
     this.alive = true;
     this.shieldActive = false;
@@ -120,6 +194,7 @@ export class Player {
     this.outOfEnergyTimer = 0;
     this.velocity.set(0, 0, 0);
     this.group.position.set(0, -0.5, 0);
+    this.previousPosition.copy(this.group.position);
     this.group.visible = true;
     this.pivot.rotation.set(0, 0, 0);
     this.shieldMesh.visible = false;
@@ -214,7 +289,7 @@ export class Player {
 
   /** True while the shield bubble blocks incoming damage. */
   get shielded() {
-    return this.shieldActive || this.shieldBoostTime > 0;
+    return this.shieldActive || this.shieldBoostTime > 0 || this.reinforced;
   }
 
   // ---------------------------------------------------------------------------
@@ -232,23 +307,17 @@ export class Player {
     const pos = this.group.position;
 
     // ---- Steering ------------------------------------------------------------------
-    // Endless Run: the faster the cruise speed, the looser the handling. The
-    // ship answers the stick more slowly, keeps sliding after you let go and
-    // gets shoved around by turbulence (a little more top speed keeps it fair).
+    this.previousPosition.copy(pos);
+    // Extra lateral speed at high cruise speeds, with consistent steering and braking.
     const stress = game.level.speedStress;
-    const grip = 1 - stress * 0.3;
-    const slip = 1 - stress * 0.45;
-    const reach = 1 + stress * 0.2;
+    const agility = this.loadout.agility;
+    const slip = game.level.isEndless ? agility * 1.6 : agility;
+    const reach = (1 + stress * 0.2) * agility;
     const ax = controllable ? input.axisX() : 0;
     let ay = controllable ? input.axisY() : 0;
     if (game.settings.get('invertY')) ay = -ay;
-    this.velocity.x = damp(this.velocity.x, ax * MAX_SPEED_X * reach, ax !== 0 ? 5.5 * grip : 3.8 * slip, dt);
-    this.velocity.y = damp(this.velocity.y, ay * MAX_SPEED_Y * reach, ay !== 0 ? 5.5 * grip : 3.8 * slip, dt);
-    if (stress > 0.02 && controllable) {
-      const t = game.elapsed;
-      this.velocity.x += (Math.sin(t * 1.7) + 0.6 * Math.sin(t * 3.3 + 1.1)) * stress * 9 * dt;
-      this.velocity.y += (Math.sin(t * 1.3 + 0.7) + 0.5 * Math.sin(t * 2.9 + 2.3)) * stress * 6 * dt;
-    }
+    this.velocity.x = damp(this.velocity.x, ax * MAX_SPEED_X * reach, ax !== 0 ? 5.5 * agility : 3.8 * slip, dt);
+    this.velocity.y = damp(this.velocity.y, ay * MAX_SPEED_Y * reach, ay !== 0 ? 5.5 * agility : 3.8 * slip, dt);
 
     // ---- Barrel roll (Q / E): quick sidestep with brief projectile evasion -------------------
     this.rollCooldown -= dt;
@@ -294,15 +363,14 @@ export class Player {
     this.bank = damp(this.bank, (-this.velocity.x / MAX_SPEED_X) * 0.8, 6, dt);
     this.pitch = damp(this.pitch, (this.velocity.y / MAX_SPEED_Y) * 0.28, 6, dt);
     this.yaw = damp(this.yaw, (-this.velocity.x / MAX_SPEED_X) * 0.14, 6, dt);
-    // airframe buffeting at high cruise speed
-    const buffet = stress * 0.018 * Math.sin(game.elapsed * 37) + stress * 0.012 * Math.sin(game.elapsed * 23 + 1.7);
-    this.pivot.rotation.set(this.pitch + buffet * 0.5, this.yaw, this.bank + rollAngle + buffet);
+    this.pivot.rotation.set(this.pitch, this.yaw, this.bank + rollAngle);
 
     // ---- Boost (Shift) ------------------------------------------------------------------------
     const wantBoost = controllable && input.isDown('boost') && this.energy > (this.boosting ? 0.5 : 8);
     if (wantBoost && !this.boosting) game.audio.playBoost();
     this.boosting = wantBoost;
-    if (this.boosting) this.energy = Math.max(0, this.energy - BOOST_DRAIN * dt);
+    const energyCost = 1 - this.loadout.ranks.efficiency * 0.1;
+    if (this.boosting) this.energy = Math.max(0, this.energy - BOOST_DRAIN * energyCost * dt);
     else this.energy = Math.min(100, this.energy + ENERGY_REGEN * dt);
     this.boostAmount = damp(this.boostAmount, this.boosting ? 1 : 0, 3.5, dt);
 
@@ -312,7 +380,7 @@ export class Player {
     this.outOfEnergyTimer -= dt;
     if (controllable && input.isDown('fire') && this.fireCooldown <= 0) {
       const rapid = this.rapidFireTime > 0;
-      const cost = rapid ? 0 : SHOT_ENERGY;
+      const cost = rapid ? 0 : SHOT_ENERGY * energyCost;
       if (this.energy >= cost) {
         this.fire();
         this.energy -= cost;
@@ -338,7 +406,7 @@ export class Player {
     }
     this.shieldBoostTime = Math.max(0, this.shieldBoostTime - dt);
     this.shieldRegenDelay -= dt;
-    if (this.shieldActive) {
+    if (this.shieldActive && !this.reinforced) {
       this.shield -= SHIELD_DRAIN * dt;
       if (this.shield <= 0) {
         this.shield = 0;
@@ -346,14 +414,14 @@ export class Player {
         game.hud.notify('SHIELD DEPLETED', 'warn');
       }
     } else if (this.shieldRegenDelay <= 0) {
-      this.shield = Math.min(100, this.shield + SHIELD_REGEN * dt);
+      this.shield = Math.min(this.loadout.shield, this.shield + (SHIELD_REGEN + this.loadout.ranks.shield) * dt);
     }
     this.invulnerable = Math.max(0, this.invulnerable - dt);
 
     // Easier difficulties slowly patch the hull once out of the line of fire.
     this.sinceHit += dt;
     const regen = game.settings.difficulty.hullRegen;
-    if (regen > 0 && this.sinceHit > 4 && this.hull < 100) this.hull = Math.min(100, this.hull + regen * dt);
+    if (regen > 0 && this.sinceHit > 4) this.repair(regen * dt);
 
     this.updateVisuals(dt);
     this.updateColliders();
@@ -392,7 +460,7 @@ export class Player {
       if (l.kind === 'strobe') {
         const on = (t % 1.3) < 0.07;
         l.sprite.scale.setScalar(on ? l.size * 2.2 : 0.001);
-        l.bulb.visible = on || !this.customModel;
+        l.bulb.visible = on || !this.customModel || this.loadout.id !== 'eclipse';
       } else if (l.kind === 'beacon') {
         l.sprite.scale.setScalar(l.size * (0.4 + 0.6 * Math.max(0, Math.sin(t * 3.2))));
       }
@@ -413,25 +481,29 @@ export class Player {
     this.muzzleLight.intensity = damp(this.muzzleLight.intensity, 0, 18, dt);
 
     // shield bubble
-    const shieldTarget = this.shieldBoostTime > 0 ? 1.15 : this.shieldActive ? 0.8 : 0;
+    const shieldTarget = this.reinforced || this.shieldBoostTime > 0 ? 1.15 : this.shieldActive ? 0.8 : 0;
     this.shieldVisual = damp(this.shieldVisual, shieldTarget, 8, dt);
     this.shieldMaterial.uniforms.uStrength.value = this.shieldVisual;
     this.shieldMaterial.uniforms.uTime.value = t;
-    if (this.shieldBoostTime > 0) this.shieldMaterial.uniforms.uColor.value.setRGB(1.6, 1.5, 3.4);
+    if (this.reinforced) this.shieldMaterial.uniforms.uColor.value.setRGB(3, 1.6, 0.3);
+    else if (this.shieldBoostTime > 0) this.shieldMaterial.uniforms.uColor.value.setRGB(1.6, 1.5, 3.4);
     else this.shieldMaterial.uniforms.uColor.value.setRGB(0.35, 1.2, 3.2);
     const hitAge = t - this.shieldMaterial.uniforms.uHitTime.value;
     this.shieldMesh.visible = this.shieldVisual > 0.02 || hitAge < 1;
 
     // damage flicker during invulnerability frames
-    this.ship.root.visible = this.invulnerable <= 0 || Math.floor(t * 18) % 2 === 0;
+    ship.root.visible = !this.cloaked && (game.level.isEndless || this.invulnerable <= 0 || Math.floor(t * 18) % 2 === 0);
+    if (this.cloakOutline) this.cloakOutline.visible = this.cloaked && game.camera.mode !== 1;
+    ship.hullMaterial.color.setHex(this.loadout.ship.paint).multiplyScalar(0.32 + 0.68 * this.hullFraction);
 
     // heavy damage: trailing smoke and sparks
-    if (!menuMode && this.hull < 40 && this.group.visible) {
+    if (!menuMode && this.hullFraction < 0.4 && this.group.visible && !this.cloaked) {
       this.smokeTimer -= dt;
       if (this.smokeTimer <= 0) {
-        this.smokeTimer = this.hull < 20 ? 0.03 : 0.07;
+        this.smokeTimer = this.hullFraction < 0.2 ? 0.03 : 0.07;
         _v.set((Math.random() - 0.5) * 1.2, 0.2, 0.6).applyMatrix4(this.pivot.matrixWorld);
-        game.effects.damageSmoke(_v, game.worldSpeed, this.hull < 20);
+        game.effects.damageSmoke(_v, game.worldSpeed, this.hullFraction < 0.2);
+        if (Math.random() < 0.15) game.effects.hitSparks(_v, 0.45, 1.8, 4, 3, game.worldSpeed * 0.5);
       }
     }
   }
@@ -470,7 +542,7 @@ export class Player {
   /** Shield booster power-up: invulnerable bubble + partial recharge. */
   applyShieldBoost(duration = 8) {
     this.shieldBoostTime = duration;
-    this.shield = Math.min(100, this.shield + 50);
+    this.shield = Math.min(this.loadout.shield, this.shield + 50);
     this.game.audio.playShieldUp();
   }
 
@@ -503,7 +575,7 @@ export class Player {
       game.hud.popup(sourcePos, 'EVADED', 'evade');
       return 0;
     }
-    if (this.shieldBoostTime > 0) {
+    if (this.shieldBoostTime > 0 || this.reinforced) {
       this.shieldImpact(sourcePos);
       return 0;
     }
@@ -529,7 +601,7 @@ export class Player {
   }
 
   repair(amount) {
-    this.hull = Math.min(100, this.hull + amount);
+    this.hull = Math.min(this.loadout.hull, this.hull + amount);
   }
 
   addEnergy(amount) {
@@ -548,7 +620,8 @@ export class Player {
   /** Hides parts of the ship that would block the view from the cockpit. */
   setCockpitView(enabled) {
     // (stays hidden when a custom GLB model replaces the procedural ship)
-    for (const m of this.ship.pilotHideables) m.visible = !enabled && !this.customModel;
+    const custom = this.customModel && this.loadout.id === 'eclipse';
+    for (const m of this.ship.pilotHideables) m.visible = !enabled && !custom;
   }
 }
 

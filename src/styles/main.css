@@ -347,6 +347,148 @@ h3 {
    Main menu
    -------------------------------------------------------------------------- */
 
+.screen-hangar {
+  justify-items: start;
+  padding: 4vw;
+}
+
+.screen-hangar .panel {
+  width: min(46vw, 510px);
+}
+
+.screen-hangar .seg {
+  font-size: clamp(10px, 1vw, 12px);
+  letter-spacing: 0.08em;
+}
+
+.fleet-balance {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: 16px var(--font-mono);
+}
+
+.coin-text,
+.hud-score-row b.coin-text {
+  color: #ffd76a;
+}
+
+.screen-hangar .seg small {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--white);
+}
+
+.fleet-info {
+  margin-top: 12px;
+  font: 14px/1.35 var(--font-mono);
+  color: #ffd76a;
+}
+
+.screen-hangar .btn:disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.screen-hangar [data-action="purchase"] {
+  flex: 1.6;
+  padding: 0 10px;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+}
+
+.screen-hangar .seg:focus-visible {
+  outline: 1px solid var(--white);
+  outline-offset: -3px;
+}
+
+.ship-stats,
+.refit-balance {
+  display: flex;
+  justify-content: space-between;
+  font: 14px var(--font-mono);
+  color: var(--muted);
+}
+
+.ship-stats {
+  margin: 24px 0;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ship-stats dd {
+  margin: 4px 0 0;
+  color: var(--white);
+  font: 700 22px var(--font-display);
+}
+
+.screen-hangar p,
+.screen-refit p {
+  font: 500 17px/1.35 var(--font-ui);
+  margin: 12px 0;
+}
+
+.screen-hangar small,
+.upgrade small,
+.upgrade em {
+  color: var(--muted);
+  font: 14px var(--font-mono);
+  letter-spacing: 0;
+}
+
+.refit-balance b,
+.upgrade b {
+  color: var(--cyan);
+  white-space: nowrap;
+}
+
+.btn.upgrade {
+  margin-top: 9px;
+  padding: 11px 16px;
+  justify-content: space-between;
+  gap: 8px;
+  letter-spacing: 0.08em;
+  font-size: 13px;
+}
+
+.upgrade small {
+  display: block;
+  margin-top: 4px;
+}
+
+.upgrade:disabled {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+@media (max-width: 880px) {
+  .screen-hangar {
+    justify-items: center;
+    align-items: end;
+    padding: 8px 8px 66px;
+  }
+  .screen-hangar .panel {
+    width: min(94vw, 510px);
+    max-height: min(61vh, calc(100vh - 76px));
+  }
+  .screen-hangar .panel,
+  .screen-refit .panel {
+    padding: 18px;
+  }
+  .screen-refit {
+    padding: 8px 8px 66px;
+  }
+  .screen-refit .panel {
+    max-height: calc(100vh - 76px);
+  }
+  .screen-hangar .panel-head,
+  .screen-hangar .ship-stats,
+  .screen-hangar .panel-actions {
+    margin: 12px 0;
+  }
+}
+
 .screen-main {
   place-items: stretch;
   padding: 0;
@@ -1377,6 +1519,18 @@ input[type='range']:focus::-webkit-slider-thumb {
 
 .hud-warning.hud-anim {
   animation: warning-flash 0.5s steps(2) 4;
+}
+
+.hud.is-endless :is(.hud-warning, .hud-speed b, .hud-bar-head b, .hud-multiplier, .hud-timer) {
+  animation: none;
+}
+
+.hud.is-endless :is(.hud-speed b, .hud-timer, .hud-score-value, .hud-level, .hud-warning-title) {
+  text-shadow: 0 1px 3px #03060d;
+}
+
+.hud.is-endless .hud-chip {
+  box-shadow: none;
 }
 
 .hud-warning-title {

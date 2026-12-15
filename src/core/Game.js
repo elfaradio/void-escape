@@ -23,6 +23,7 @@ import { Renderer } from './Renderer.js';
 import { InputManager } from './InputManager.js';
 import { CameraController } from './CameraController.js';
 import { createMaterials } from '../models/Materials.js';
+import { updateEnemyFlames } from '../models/EnemyModels.js';
 import { Player } from '../entities/Player.js';
 import { ProjectileSystem } from '../entities/Projectile.js';
 import { AsteroidField } from '../entities/Asteroid.js';
@@ -47,6 +48,7 @@ export const STATES = {
   MENU: 'MENU',
   PLAYING: 'PLAYING',
   PAUSED: 'PAUSED',
+  REFIT: 'REFIT',
   GAME_OVER: 'GAME_OVER',
   VICTORY: 'VICTORY',
 };
@@ -80,6 +82,7 @@ export class Game {
     this.elapsed = 0; // simulation time (s), stops while paused
     this.worldSpeed = 18;
     this.timeScale = 1;
+    this.closeCallTime = 0;
     this.fps = 60;
     this.aimPoint = new THREE.Vector3(0, 0, -AIM_DISTANCE);
     this.aimLock = null;
@@ -136,7 +139,7 @@ export class Game {
     await step(0.45, 'Charting nebulae and star systems');
     this.environment = new Environment(this);
 
-    await step(0.6, 'Assembling the VX-9 Spectre');
+    await step(0.6, 'Assembling flight systems');
     this.player = new Player(this);
     this.projectiles = new ProjectileSystem(this);
 
@@ -207,11 +210,13 @@ export class Game {
   }
 
   _bindEvents() {
+    window.addEventListener('pagehide', () => this.score.flushCoins());
     window.addEventListener('resize', () => {
       this.renderer.resize();
       this.hud.resize();
     });
     const autoPause = () => {
+      this.score.flushCoins();
       if (this.state === STATES.PLAYING && !this.fadeTask) this.pause();
       this.input.releaseAll();
     };
@@ -253,16 +258,15 @@ export class Game {
 
   _frame = (now) => {
     requestAnimationFrame(this._frame);
-    let dt = (now - this.lastTime) / 1000;
+    const frameTime = Math.max(0, (now - this.lastTime) / 1000);
     this.lastTime = now;
-    if (!(dt > 0)) dt = 0;
-    dt = Math.min(dt, 0.05);
-    if (dt > 0) this.fps = damp(this.fps, 1 / dt, 3, dt);
+    // Measure actual frame time before capping the physics step.
+    if (frameTime > 0 && frameTime < 1) this.fps = damp(this.fps, 1 / frameTime, 3, frameTime);
+    const dt = Math.min(frameTime, 0.05);
     this.time += dt;
 
     this.handleGlobalInput();
     this.updateFade(dt);
-    this.camera.rumble = 0; // gameplay sets it again while flying
 
     switch (this.state) {
       case STATES.MENU:
@@ -282,6 +286,7 @@ export class Game {
     }
 
     this.composeScreenEffects(dt);
+    this.renderer.adaptToFrameRate(Math.min(frameTime, 0.25), this.fps, this.state === STATES.PLAYING && this.level.phase === 'play');
     this.audio.update(dt);
     this.soundBadge.update();
     this.renderer.render(dt, this.time);
@@ -344,6 +349,7 @@ export class Game {
   composeScreenEffects(dt) {
     const fx = this.renderer.fx;
     const level = this.level;
+    fx.calm = level.isEndless && this.state !== STATES.MENU;
     const levelFade = this.state === STATES.PLAYING || this.state === STATES.PAUSED ? level.fade : 0;
     if (levelFade >= this.uiFade.value) {
       fx.fade = levelFade;
@@ -367,10 +373,10 @@ export class Game {
     // damage vignette: hit flashes + pulsing when the hull is critical
     const p = this.player;
     this.damageFlash = Math.max(0, this.damageFlash - dt * 1.8);
-    const critical = this.state === STATES.PLAYING && p.alive && p.hull < 25 ? 0.22 + 0.12 * Math.sin(this.time * 6) : 0;
-    fx.damage = Math.max(this.damageFlash, critical);
+    const critical = this.state === STATES.PLAYING && p.alive && p.hullFraction < 0.25 ? 0.22 + 0.12 * Math.sin(this.time * 6) : 0;
+    fx.damage = fx.calm ? Math.max(this.damageFlash * 0.38, critical ? 0.15 : 0) : Math.max(this.damageFlash, critical);
     fx.aberration = 0.0012 + this.damageFlash * 0.004 + warp * 0.003;
-    fx.bloomStrength = 0.85 + warp * 0.35;
+    fx.bloomStrength = this.menu.current === 'hangar' ? 0.4 : 0.85 + warp * 0.35;
   }
 
   // ---------------------------------------------------------------------------
@@ -408,7 +414,7 @@ export class Game {
     this.effects.update(dt, this.camera.camera, this.renderer.bufferHeight);
     this.lightning.update(dt);
     this.environment.update(dt, this.elapsed, this.worldSpeed, 0, false);
-    this.camera.updateMenu(dt, p.position);
+    this.camera.updateMenu(dt, p.position, this.menu.current === 'hangar');
     this.audio.updateEngine(dt, false, 0);
   }
 
@@ -428,16 +434,20 @@ export class Game {
     } else {
       this.timeScale = 1;
     }
-    const dt = rawDt * this.timeScale;
-    this.elapsed += dt;
-
     const level = this.level;
     const player = this.player;
     const controllable = !['warp', 'exit'].includes(level.phase);
+    if (player.alive) player.updateAbility(rawDt, controllable && level.phase !== 'complete');
+    this.closeCallTime = Math.max(0, this.closeCallTime - rawDt);
+    const slow = player.alive ? 1 - 0.6 * this.closeCallTime / 0.45 : 1;
+    const playerDt = rawDt * this.timeScale * slow;
+    const dt = player.alive && player.distorting ? playerDt * 0.4 : playerDt;
+    this.elapsed += dt;
+    updateEnemyFlames(this.elapsed);
 
     this.updateAim();
     if (player.alive) {
-      player.update(dt, this.input, controllable);
+      player.update(playerDt, this.input, controllable);
       if (!controllable) {
         // autopilot to the centre during hyperspace jumps
         player.position.x = damp(player.position.x, 0, 1.5, dt);
@@ -445,42 +455,44 @@ export class Game {
       }
     }
 
-    level.update(dt);
+    if (player.alive) level.update(dt);
+    if (this.state !== STATES.PLAYING) return;
     this.course.update(dt, this.worldSpeed, player.alive && level.courseInteractive);
     this.asteroids.update(dt, this.worldSpeed);
     this.enemies.update(dt);
     this.boss.update(dt);
-    this.projectiles.update(dt);
-    this.powerups.update(dt, this.worldSpeed, level.combatActive);
+    this.projectiles.update(dt, playerDt);
+    this.powerups.update(dt, this.worldSpeed, player.alive && level.combatActive);
     if (player.alive && level.combatActive) this.collisions.update(dt);
     this.effects.update(dt, this.camera.camera, this.renderer.bufferHeight);
     this.lightning.update(dt);
     this.environment.update(dt, this.elapsed, this.worldSpeed, player.boostAmount, true);
     this.score.update(dt, player.alive && level.phase !== 'warp');
 
-    // camera (endless: a constant rumble that grows with the cruise speed)
-    const stress = level.speedStress;
-    this.camera.extraFov = player.boostAmount * 9 + level.warpAmount * 22 + stress * 5;
-    this.camera.rumble = player.alive ? stress : 0;
-    if (player.alive) this.camera.update(dt, player);
+    // Keep the horizon steady during sustained high-speed flight.
+    const arrival = this.boss.state === 'entering' ? Math.sin(Math.PI * Math.min(1, this.boss.stateTime / 5.8)) : 0;
+    this.camera.extraFov = level.isEndless
+      ? player.boostAmount * 4
+      : player.boostAmount * 9 + level.warpAmount * 22 - arrival * 10 - (1 - slow) * 12;
+    if (player.alive) this.camera.update(playerDt, player);
     else this.camera.updateOrbit(dt, this.deathPoint, 20, 6);
     this.camera.camera.updateMatrixWorld();
 
     // warnings and audio
     if (player.alive) {
-      if (player.hull < 25) {
+      if (player.hullFraction < 0.25) {
         this.alarmTimer -= dt;
         if (this.alarmTimer <= 0) {
           this.alarmTimer = 2.4;
           this.audio.playAlarm();
         }
       }
-      if (player.hull < 30 && !this.hullWarned) {
+      if (player.hullFraction < 0.3 && !this.hullWarned) {
         this.hullWarned = true;
         this.hud.warning('HULL INTEGRITY CRITICAL', 2.2);
-      } else if (player.hull >= 45) this.hullWarned = false;
+      } else if (player.hullFraction >= 0.45) this.hullWarned = false;
     }
-    this.audio.updateEngine(dt, player.alive, player.boostAmount, Math.abs(player.velocity.x) / 19, stress);
+    this.audio.updateEngine(dt, player.alive, player.boostAmount, Math.abs(player.velocity.x) / 19, level.speedStress);
     this.hud.update(dt);
   }
 
@@ -542,6 +554,7 @@ export class Game {
   /** Resets everything that belongs to a single run. */
   resetRun() {
     this.score.reset();
+    this.player.loadout.reset();
     this.player.reset();
     this.clearWorld();
     this.boss.reset();
@@ -559,6 +572,7 @@ export class Game {
 
   /** Removes all transient world objects. */
   clearWorld() {
+    this.closeCallTime = 0;
     this.asteroids.clear();
     this.enemies.clear();
     this.projectiles.clear();
@@ -569,6 +583,7 @@ export class Game {
   }
 
   _enterMission(setup) {
+    if (!this.score.owned.has(this.player.loadout.id)) return;
     this.menu.hide();
     this.audio.unlock();
     this.input.releaseAll();
@@ -634,6 +649,7 @@ export class Game {
       this.hullWarned = false;
       this.score.stats = stats; // combat statistics carry over
       this.score.newHighScore = false;
+      this.score.multiplierTime = 0;
       this.level.retryCheckpoint();
     });
   }
@@ -653,8 +669,28 @@ export class Game {
     });
   }
 
+  openRefit() {
+    this.state = STATES.REFIT;
+    this.audio.setPaused(true);
+    this.input.releaseAll();
+    this.hud.hide();
+    this.menu.show('refit');
+  }
+
+  continueCampaign() {
+    if (this.state !== STATES.REFIT) return;
+    this.menu.hide();
+    this.input.releaseAll();
+    this.audio.setPaused(false);
+    this.hud.show();
+    this.state = STATES.PLAYING;
+    const next = this.level.index + 1;
+    this.level.beginWarp(() => this.level.startLevel(next));
+  }
+
   pause() {
     if (this.state !== STATES.PLAYING) return;
+    this.score.flushCoins();
     this.state = STATES.PAUSED;
     this.audio.setPaused(true);
     this.input.releaseAll();

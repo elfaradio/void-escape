@@ -18,7 +18,8 @@
 import * as THREE from 'three';
 import { clamp, formatTime, damp } from '../utils/MathUtils.js';
 import { POWERUP_TYPES } from '../entities/PowerUp.js';
-import { COURSE_LAYOUT } from '../systems/CourseSystem.js';
+import { COURSE_LAYOUT, RUSH_CHAIN } from '../systems/CourseSystem.js';
+import { formatCoins } from '../systems/ScoreManager.js';
 
 const _p = new THREE.Vector3();
 const _q = new THREE.Vector3();
@@ -65,6 +66,7 @@ const HUD_TEMPLATE = /* html */ `
     <div class="hud-score-value" data-score>0000000</div>
     <div class="hud-multiplier" data-multiplier hidden>×2 <span data-mult-time></span></div>
     <div class="hud-score-row"><span>HIGH</span><b data-high>0</b></div>
+    <div class="hud-score-row"><span>COINS</span><b class="coin-text" data-coins>0</b></div>
     <div class="hud-score-row"><span>HOSTILES</span><b data-hostiles>0</b></div>
   </section>
   <section class="hud-panel hud-flight">
@@ -124,6 +126,7 @@ export class HUD {
       multiplier: q('[data-multiplier]'),
       multTime: q('[data-mult-time]'),
       high: q('[data-high]'),
+      coins: q('[data-coins]'),
       hostiles: q('[data-hostiles]'),
       speed: q('[data-speed]'),
       throttle: q('[data-throttle]'),
@@ -274,6 +277,7 @@ export class HUD {
 
   /** Title card at the start of a level / sector. label e.g. "LEVEL 2 / 5". */
   levelCard(def, duration = 3.5, label = `LEVEL ${def.number}`) {
+    this.el.classList.toggle('is-endless', def.mission === 'endless');
     const d = this.dom;
     d.cardNumber.textContent = label;
     d.cardTitle.textContent = def.name;
@@ -417,19 +421,31 @@ export class HUD {
 
     // ---- ship status bars ---------------------------------------------------------
     for (const key of ['hull', 'shield', 'energy']) {
-      const v = clamp(p[key], 0, 100);
+      const max = key === 'energy' ? 100 : p.loadout[key];
+      const v = clamp(p[key], 0, max);
       const bar = d.bars[key];
-      this._style(key, bar, '--fill', (v / 100).toFixed(3));
+      this._style(key, bar, '--fill', (v / max).toFixed(3));
       this._set(`v-${key}`, d.vals[key], String(Math.ceil(v)));
-      this._class(key, bar, 'is-low', v < 30);
-      this._class(key, bar, 'is-critical', v < 15);
+      this._class(key, bar, 'is-low', v < max * 0.3);
+      this._class(key, bar, 'is-critical', v < max * 0.15);
     }
     this._class('shieldActive', d.bars.shield, 'is-active', p.shielded);
     const shieldState = p.shieldBoostTime > 0 ? 'BOOST' : p.shieldActive ? 'ACTIVE' : p.shield >= 15 ? 'READY' : 'CHARGING';
-    this._set('shieldState', d.shieldState, shieldState);
+    this._set('shieldState', d.shieldState, p.reinforced ? 'REINFORCED' : shieldState);
 
     // ---- power-up chips ---------------------------------------------------------------
-    let chips = '';
+    const active = p.abilityTime > 0;
+    const charge = p.abilityCooldown > 0 ? `${Math.ceil(p.abilityCooldown)}s` : 'READY';
+    const status = active ? `ACTIVE ${p.abilityTime.toFixed(1)}s` : charge;
+    let chips = this._chip(active ? 'repair' : 'energy', `[F] ${p.loadout.ship.ability.toUpperCase()} · ${status}`);
+    if (!game.level.isEndless && game.level.def.mission !== 'boss') {
+      chips += this._chip('core', `${p.loadout.credits(score.score)} CR`);
+    }
+    if (game.level.isEndless) {
+      const course = game.course;
+      if (course.rushTime > 0) chips += this._chip('core', `SHARD RUSH ${course.rushTime.toFixed(1)}s`);
+      else if (course.shardChain > 0) chips += this._chip('core', `SHARDS ${course.shardChain}/${RUSH_CHAIN}`);
+    }
     if (p.rapidFireTime > 0) chips += this._chip('rapid', `RAPID FIRE ${p.rapidFireTime.toFixed(1)}s`);
     if (p.shieldBoostTime > 0) chips += this._chip('shield', `SHIELD BOOST ${p.shieldBoostTime.toFixed(1)}s`);
     if (score.multiplierTime > 0) chips += this._chip('multiplier', `SCORE ×2 ${score.multiplierTime.toFixed(1)}s`);
@@ -457,21 +473,24 @@ export class HUD {
     // ---- score panel --------------------------------------------------------------------
     this._set('score', d.score, String(score.score).padStart(7, '0'));
     this._set('high', d.high, String(score.highScore));
+    if (this.cache.get('coinBalance') !== score.coins) {
+      this.cache.set('coinBalance', score.coins);
+      d.coins.textContent = formatCoins(score.coins);
+    }
     this._set('hostiles', d.hostiles, String(game.enemies.count + (boss.active && boss.state !== 'dying' ? 1 : 0)));
     const mult = score.multiplierTime > 0;
     if (d.multiplier.hidden === mult) d.multiplier.hidden = !mult;
     if (mult) this._set('multTime', d.multTime, `${Math.ceil(score.multiplierTime)}s`);
 
     // ---- flight panel -------------------------------------------------------------------------
-    // Endless Run: the readout warms up as the cruise speed (and the handling penalty) climbs
+    // Warm the speed readout as the ship approaches maximum cruise speed.
     const stress = level.speedStress;
     this._set('speed', d.speed, String(Math.round(game.worldSpeed * 24)));
     this._class('speedFast', d.speedBox, 'is-fast', stress >= 0.5 && stress < 0.98);
     this._class('speedMax', d.speedBox, 'is-max', stress >= 0.98);
     this._style('throttle', d.throttle, 'transform', `scaleX(${clamp(0.3 + stress * 0.35 + p.boostAmount * 0.6, 0, 1).toFixed(3)})`);
-    const handling = stress < 0.25 ? 'NOMINAL' : stress < 0.55 ? 'LOOSE' : stress < 0.85 ? 'TURBULENT' : 'CRITICAL';
+    const handling = level.isEndless ? 'STABLE' : 'NOMINAL';
     this._set('handling', d.handling, handling);
-    this._class('handlingWarn', d.handling, 'is-warn', stress >= 0.55);
     this._set('boost', d.boost, p.boosting ? 'ENGAGED' : p.energy > 8 ? 'READY' : 'NO ENERGY');
     this._set('camera', d.camera, game.camera.modeName);
     this._set('weapons', d.weapons, p.rapidFireTime > 0 ? 'OVERDRIVE' : p.energy < 1.2 ? 'RECHARGING' : 'ONLINE');
@@ -507,11 +526,44 @@ export class HUD {
       this.drawBossMarkers(ctx);
       this.drawPortalMarker(ctx);
       this.drawCourseMarkers(ctx);
+      if (game.level.isEndless) this.drawRockWarning(ctx);
       this.drawCrosshair(ctx, dt);
     }
     this.drawDamageMarks(ctx, dt);
     this.drawPopups(ctx, dt);
     this.drawRadar(ctx);
+  }
+
+  /** Mark only the nearest rock on the current flight line. */
+  drawRockWarning(ctx) {
+    const game = this.game;
+    const p = game.player.position;
+    let nearest = null;
+    let time = 3;
+    game.asteroids.forEachCollidable(a => {
+      const t = (p.z - a.position.z) / (game.worldSpeed * a.scroll + a.velocity.z);
+      if (t <= 0 || t >= time) return;
+      const dx = a.position.x + a.velocity.x * t - p.x;
+      const dy = a.position.y + a.velocity.y * t - p.y;
+      if (dx * dx + dy * dy > (a.radius + 1.5) ** 2) return;
+      nearest = a;
+      time = t;
+    });
+    if (!nearest || !this.project(nearest.position, _p)) return;
+    const r = clamp(this.projectedRadius(nearest.position, nearest.radius) + 6, 18, 145);
+    ctx.save();
+    ctx.strokeStyle = '#f6a36a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (const side of [-1, 1]) {
+      const x = _p.x + side * r;
+      ctx.moveTo(x - side * 6, _p.y - 11);
+      ctx.lineTo(x, _p.y - 5);
+      ctx.lineTo(x, _p.y + 5);
+      ctx.lineTo(x - side * 6, _p.y + 11);
+    }
+    ctx.stroke();
+    ctx.restore();
   }
 
   drawCrosshair(ctx, dt) {
@@ -729,16 +781,18 @@ export class HUD {
     ctx.save();
     ctx.font = '600 10px "Share Tech Mono", monospace';
     ctx.textAlign = 'center';
-    const gate = game.course.nextGate();
-    if (gate) {
+    const next = game.course.nextGate();
+    for (const gate of [next, next?.partner]) {
+      if (!gate) continue;
+      const color = gate.reward?.color ?? COLORS.green;
       const onScreen = this.project(gate.position, _p) && _p.x > 0 && _p.x < this.w && _p.y > 0 && _p.y < this.h;
       if (!onScreen) {
-        this.drawOffscreenArrow(ctx, gate.position, COLORS.green);
+        this.drawOffscreenArrow(ctx, gate.position, color);
       } else {
         const r = clamp(this.projectedRadius(gate.position, COURSE_LAYOUT.gateRadius) * 1.12, 12, 220);
         const near = gate.position.z > -160;
-        ctx.strokeStyle = COLORS.green;
-        ctx.fillStyle = COLORS.green;
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
         ctx.lineWidth = near ? 1.8 : 1.2;
         ctx.globalAlpha = near ? 0.85 : 0.55;
         ctx.setLineDash([6, 6]);
@@ -747,7 +801,16 @@ export class HUD {
         ctx.arc(_p.x, _p.y, r, 0, Math.PI * 2);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.fillText(`GATE ${Math.round(-gate.position.z * 10)} M`, _p.x, _p.y - r - 7);
+        const label = gate.arc ? `ARC ${gate.arcIndex}/3` : gate.reward?.label ?? `GATE ${Math.round(-gate.position.z * 24)} M`;
+        const below = gate.partner && gate.position.x > 0;
+        const y = below ? _p.y + r + 15 : _p.y - r - 7;
+        if (gate.reward) {
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = 'rgba(3, 8, 18, 0.85)';
+          ctx.fillRect(_p.x - 36, y - 11, 72, 15);
+          ctx.fillStyle = color;
+        }
+        ctx.fillText(label, _p.x, y);
       }
     }
     for (const p of game.powerups.items) {
@@ -972,7 +1035,7 @@ export class HUD {
     ctx.lineWidth = 2;
     for (const g of course.gates) {
       if (!g.active || g.position.z < far || g.position.z > near) continue;
-      ctx.strokeStyle = g.resolved ? 'rgba(77, 255, 154, 0.3)' : COLORS.green;
+      ctx.strokeStyle = g.resolved ? 'rgba(77, 255, 154, 0.3)' : g.reward?.color ?? COLORS.green;
       const y = mapZ(g.position.z);
       ctx.beginPath();
       ctx.moveTo(mapX(g.position.x - L.gateRadius), y);

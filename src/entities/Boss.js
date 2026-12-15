@@ -147,6 +147,11 @@ export class Boss {
 
     switch (this.state) {
       case 'entering':
+        if (this.stateTime >= 2.4 && this.stateTime - dt < 2.4) {
+          game.effects.shockwave(this.position, 76, new THREE.Color(3, 0.35, 1.6));
+          game.camera.addTrauma(0.48);
+          game.audio.playWhoosh();
+        }
         this.position.z = damp(this.position.z, HOLD_Z, 0.9, dt);
         this.position.y = damp(this.position.y, 2, 1, dt);
         if (Math.abs(this.position.z - HOLD_Z) < 2.5) {
@@ -300,7 +305,7 @@ export class Boss {
   fireAimed(muzzle, kind, speed, inaccuracy) {
     const game = this.game;
     const player = game.player;
-    if (!player.alive) return;
+    if (!player.alive || player.cloaked) return;
     muzzle.getWorldPosition(_v);
     const t = _v.distanceTo(player.position) / speed;
     _aim.copy(player.position).addScaledVector(player.velocity, t * 0.8);
@@ -314,9 +319,9 @@ export class Boss {
 
   fireFan(muzzle, count, spread, kind, speed) {
     const game = this.game;
-    if (!game.player.alive) return;
+    if (!game.player.alive || game.player.cloaked) return;
     muzzle.getWorldPosition(_v);
-    _aim.subVectors(game.player.position, _v).normalize();
+    _aim.subVectors(game.player.targetPosition, _v).normalize();
     const base = Math.atan2(_aim.x, _aim.z);
     for (let i = 0; i < count; i++) {
       const a = base + (i / (count - 1) - 0.5) * spread * 2;
@@ -329,7 +334,7 @@ export class Boss {
   fireSpiral(muzzle, angle) {
     const game = this.game;
     muzzle.getWorldPosition(_v);
-    _aim.subVectors(game.player.position, _v).normalize();
+    _aim.subVectors(game.player.targetPosition, _v).normalize();
     _perpA.crossVectors(_aim, UP).normalize();
     _perpB.crossVectors(_perpA, _aim).normalize();
     for (let k = 0; k < 2; k++) {
@@ -350,7 +355,7 @@ export class Boss {
   }
 
   startBeam() {
-    const p = this.game.player.position;
+    const p = this.game.player.targetPosition;
     const fromLeft = Math.random() < 0.5;
     this.beam.state = 'charge';
     this.beam.t = 0;
@@ -559,7 +564,7 @@ export class Boss {
     const player = game.player;
     // turrets track the player while their battery lives
     this.model.turrets.forEach((tu, i) => {
-      if (this.weakPoints[i].alive && this.state !== 'dying') tu.group.lookAt(player.position);
+      if (this.weakPoints[i].alive && this.state !== 'dying') tu.group.lookAt(player.targetPosition);
     });
     // weak points: pulse, flash on hit, shields when locked, fire when destroyed
     for (const wp of this.weakPoints) {

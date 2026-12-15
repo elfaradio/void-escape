@@ -116,7 +116,7 @@ export class Enemy {
   update(dt) {
     const game = this.game;
     const player = game.player;
-    const ppos = player.position;
+    const ppos = player.targetPosition;
     this.age += dt;
     this.stateTime += dt;
     const t = this.age + this.phase;
@@ -318,7 +318,7 @@ export class Enemy {
   fireAt(muzzle, kind, speed, inaccuracy = 0.03, lead = 0.75) {
     const game = this.game;
     const player = game.player;
-    if (!player.alive || this.position.z > -15) return;
+    if (!player.alive || player.cloaked || this.position.z > -15) return;
     muzzle.getWorldPosition(_muzzle);
     const dist = _muzzle.distanceTo(player.position);
     const tLead = (dist / speed) * lead;
@@ -335,7 +335,7 @@ export class Enemy {
   /** Horizontal fan of projectiles centred on the player. */
   fireFan(muzzle, count, spread, kind, speed) {
     const game = this.game;
-    if (!game.player.alive) return;
+    if (!game.player.alive || game.player.cloaked) return;
     muzzle.getWorldPosition(_muzzle);
     _aim.subVectors(game.player.position, _muzzle).normalize();
     const base = Math.atan2(_aim.x, _aim.z);
@@ -422,6 +422,7 @@ export class EnemyManager {
     if (destroyed) {
       const game = this.game;
       _v.copy(e.velocity).multiplyScalar(0.4);
+      game.effects.breakApart(e.model, e.velocity);
       game.effects.explosion(e.position, e.def.explosion, _v, 'fire');
       game.audio.playExplosion(Math.min(1, 0.45 + e.def.explosion * 0.25), clamp(e.position.x / 30, -1, 1));
       game.onExplosionNear(e.position, 0.15 * e.def.explosion);
@@ -442,6 +443,7 @@ export class EnemyManager {
   /** Destroys every active enemy with explosions (boss defeated). */
   destroyAll() {
     for (const e of [...this.active]) {
+      this.game.effects.breakApart(e.model, e.velocity);
       this.game.effects.explosion(e.position, e.def.explosion, null, 'fire');
       e.active = false;
       e.root.visible = false;

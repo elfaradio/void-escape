@@ -266,6 +266,7 @@ export class Environment {
     // ---- sky and image-based lighting -----------------------------------------------
     const baked = this.sky.bake(theme);
     scene.background = baked.background;
+    scene.backgroundIntensity = game.level.isEndless && game.level.phase !== 'idle' ? 0.52 : 1;
     scene.environment = baked.environment;
     scene.environmentIntensity = 1;
     this.clouds.setTheme(theme, game.settings.preset.nebulaClouds);
@@ -380,7 +381,8 @@ export class Environment {
   update(dt, time, speed, boost, inPlay) {
     const game = this.game;
     const camera = game.camera.camera;
-    this.starfield.update(dt, camera, speed, boost, time, game.renderer.bufferHeight, game.renderer.pixelRatio);
+    const calm = game.level.isEndless && game.level.phase !== 'idle';
+    this.starfield.update(dt, camera, speed, boost, time, game.renderer.bufferHeight, game.renderer.pixelRatio, calm);
     this.clouds.update(time);
 
     // Planets and stations creep closer: large-scale parallax shows progress.
@@ -416,7 +418,7 @@ export class Environment {
       }
     }
 
-    if (this.theme?.decor.lightning) this._updateStorm(dt);
+    if (this.theme?.decor.lightning && !calm) this._updateStorm(dt);
     this.flash = damp(this.flash, 0, 5, dt);
     this.flashLight.intensity = this.flash * 9000;
     this.hemiLight.intensity = (this.baseHemi ?? 0.5) + this.flash * 0.8;

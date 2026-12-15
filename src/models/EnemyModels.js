@@ -255,9 +255,18 @@ const BUILDERS = { scout: buildScout, fighter: buildFighter, gunship: buildGunsh
 function getTypeData(type) {
   if (cache.has(type)) return cache.get(type);
   const def = BUILDERS[type]();
+  // Keep a few actual wing, hull and pod pieces before merging the live model.
+  const fragments = [...def.parts.hull, ...def.parts.dark].slice(0, 7).map(part => {
+    const geometry = part.clone();
+    geometry.computeBoundingBox();
+    const center = geometry.boundingBox.getCenter(new THREE.Vector3());
+    geometry.center();
+    return { geometry, center };
+  });
   const crease = 0.6;
   const data = {
     ...def,
+    fragments,
     geometries: {
       hull: mergeParts(def.parts.hull, crease),
       dark: mergeParts(def.parts.dark, crease),
@@ -342,7 +351,7 @@ export function createEnemyModel(type, mats) {
     model.add(turret);
   }
 
-  return { root, model, hullMaterial, muzzles, flames, lights, turret, radius: data.radius };
+  return { root, model, hullMaterial, muzzles, flames, lights, turret, radius: data.radius, fragments: data.fragments };
 }
 
 /** Flame materials are shared; their time uniform is advanced once per frame. */

@@ -31,6 +31,7 @@ import { mergeParts } from '../utils/GeometryUtils.js';
 import { glowSpriteMaterial } from '../models/Materials.js';
 import { createEnemyModel } from '../models/EnemyModels.js';
 import { PLAYER_BOUNDS } from '../entities/Player.js';
+import { COINS, formatCoins } from './ScoreManager.js';
 import { clamp, Easing, lerp, randRange, randSign, weightedPick } from '../utils/MathUtils.js';
 
 const SPAWN_Z = -450;
@@ -72,6 +73,14 @@ export const COURSE_DAMAGE = { barrier: 26, fence: 20, mine: 22, door: 36, block
 
 const hdr = (r, g, b) => new THREE.Color(r, g, b);
 const GATE_IDLE = hdr(0.28, 2.0, 1.45);
+const PAYOUT = { glow: hdr(1, 0.55, 0.09), color: '#ffd76a', label: `+${COINS.gate / 1000}K COINS` };
+const SERVICE = { glow: hdr(0.06, 0.52, 1), color: '#66dfff', label: 'REPAIR + F' };
+const ARC = { glow: hdr(0.52, 0.22, 1), color: '#d3baff' };
+const CALM_GATE = hdr(0.08, 0.72, 0.42);
+const CALM_SHARD = hdr(1.1, 0.62, 0.08);
+const GOLD_SHARD = hdr(3.4, 2.3, 0.55);
+export const RUSH_CHAIN = 6;
+const RUSH_DURATION = 8;
 const GATE_PASS = hdr(0.6, 4.5, 1.2);
 const GATE_MISS = hdr(4.5, 0.4, 0.3);
 const SAFE_GLOW = hdr(0.4, 3.2, 1.45);
@@ -645,7 +654,7 @@ export class CourseSystem {
     this.shared = shared;
 
     this.gates = [];
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 14; i++) {
       const g = new NavGate(shared);
       scene.add(g.group);
       this.gates.push(g);
@@ -698,6 +707,7 @@ export class CourseSystem {
     this.streak = 0;
     this.shardChain = 0;
     this.shardChainTimer = 0;
+    this.rushTime = 0;
     this.nextSegment = 0;
     this.lastGateX = 0;
     this.lastGateY = 0;
@@ -798,7 +808,7 @@ export class CourseSystem {
       mineLightMaterial: new THREE.MeshBasicMaterial({ color: hdr(7, 0.5, 0.3), toneMapped: false }),
       mineSprite: glowSpriteMaterial(glowTex, hdr(2.2, 0.25, 0.15)),
       shardGeometry,
-      shardMaterial: new THREE.MeshBasicMaterial({ color: hdr(3.4, 2.3, 0.55), toneMapped: false }),
+      shardMaterial: new THREE.MeshBasicMaterial({ color: GOLD_SHARD, toneMapped: false }),
       doorMaterial: new THREE.MeshStandardMaterial({
         name: 'blastDoor',
         map: doorTextures.map,
@@ -842,22 +852,26 @@ export class CourseSystem {
   // Spawning
   // ---------------------------------------------------------------------------
 
-  spawnGate(x, y, z = SPAWN_Z, sway = 0) {
+  spawnGate(x, y, z = SPAWN_Z, sway = 0, reward = null) {
     const g = this.gates.find((it) => !it.active);
     if (!g) return null;
     g.active = true;
     g.resolved = false;
     g.passed = false;
+    g.reward = reward;
+    g.arc = null;
+    g.partner = null;
     g.flash = 0;
-    g.disc.visible = true;
+    g.disc.visible = !this.game.level.isEndless;
     g.baseX = clamp(x, -PLAYER_BOUNDS.x + 2, PLAYER_BOUNDS.x - 2);
     g.baseY = clamp(y, -PLAYER_BOUNDS.y + 1.5, PLAYER_BOUNDS.y - 1.5);
     g.sway = sway;
     g.swayPhase = Math.random() * Math.PI * 2;
     g.position.set(g.baseX, g.baseY, z);
     g.group.rotation.set(0, 0, Math.random() * Math.PI);
-    g.glowMaterial.color.copy(GATE_IDLE);
-    g.discMaterial.color.copy(GATE_IDLE).multiplyScalar(0.05);
+    const color = reward?.glow ?? (this.game.level.isEndless ? CALM_GATE : GATE_IDLE);
+    g.glowMaterial.color.copy(color);
+    g.discMaterial.color.copy(color).multiplyScalar(0.05);
     g.group.visible = true;
     this.lastGateX = g.baseX;
     this.lastGateY = g.baseY;
@@ -1034,8 +1048,50 @@ export class CourseSystem {
     const k = clamp((intensity - 1) / 2, 0, 1); // 0 = gentle, 1 = brutal
     const bx = PLAYER_BOUNDS.x;
     const by = PLAYER_BOUNDS.y;
-    const z = SPAWN_Z;
+    // A consistent look-ahead window keeps the opening active at low speeds.
+    const z = this.game.level.isEndless ? -Math.min(450, this.game.level.endlessSpeed * 5) : SPAWN_Z;
     switch (type) {
+      case 'arc': {
+        // Space rings by travel time so even the slowest steering ship can follow the curve.
+        const gap = Math.max(64, this.game.level.endlessSpeed * 1.45);
+        const side = randSign();
+        const rise = randSign();
+        const arc = { hits: 0 };
+        let prevX = this.lastGateX;
+        let prevY = this.lastGateY;
+        for (let i = 0; i < 3; i++) {
+          const x = side * (i - 1) * 8;
+          const y = rise * (i === 1 ? 4 : -1);
+          const depth = z - i * gap;
+          const gate = this.spawnGate(x, y, depth, 0, ARC);
+          if (!gate) break;
+          gate.arc = arc;
+          gate.arcIndex = i + 1;
+          const length = i === 0 ? 48 : gap;
+          for (let j = 1; j <= 8; j++) {
+            const t = j / 9;
+            const bend = t * t * (3 - 2 * t);
+            this.spawnShard(lerp(prevX, x, bend), lerp(prevY, y, bend), depth + length * (1 - t));
+          }
+          prevX = x;
+          prevY = y;
+        }
+        this.prevX = prevX;
+        this.prevY = prevY;
+        return gap * 2 + 34;
+      }
+      case 'choice': {
+        if (this.gates.filter(g => !g.active).length < 2) return 20;
+        const side = randSign();
+        const y = randRange(-3, 3);
+        const gold = this.spawnGate(side * 8, y, z, 0, PAYOUT);
+        const blue = this.spawnGate(-side * 8, y, z, 0, SERVICE);
+        gold.partner = blue;
+        blue.partner = gold;
+        this.lastGateX = this.prevX = 0;
+        this.lastGateY = this.prevY = y;
+        return 90;
+      }
       case 'gate': {
         // next gate is reachable from the last one: limited lateral jump
         const x = clamp(this.lastGateX + randRange(-11, 11), -bx + 3, bx - 3);
@@ -1087,14 +1143,16 @@ export class CourseSystem {
       case 'shards': {
         const count = 14;
         const vertical = Math.random() < 0.35;
-        const amp = vertical ? randRange(4, 8) : randRange(5, 11);
+        const endless = this.game.level.isEndless;
+        const amp = endless ? randRange(3, 5) : vertical ? randRange(4, 8) : randRange(5, 11);
+        const length = endless ? this.game.level.endlessSpeed * 2.8 : 70;
         const base = vertical ? randRange(-bx + 3, bx - 3) : randRange(-by + 2, by - 2);
         for (let i = 0; i < count; i++) {
           const t = i / (count - 1);
-          const w = Math.sin(t * Math.PI * 2) * amp;
-          this.spawnShard(vertical ? base : w, vertical ? clamp(w, -by, by) : base, z - t * 70);
+          const w = Math.sin(t * Math.PI * (endless ? 1 : 2)) * amp;
+          this.spawnShard(vertical ? base : w, vertical ? clamp(w, -by, by) : base, z - t * length);
         }
-        return 75;
+        return length + 5;
       }
       case 'mines': {
         const count = Math.round(lerp(3, 7, k));
@@ -1148,9 +1206,11 @@ export class CourseSystem {
   update(dt, worldSpeed, interactive) {
     this.time += dt;
     const scroll = worldSpeed * dt;
+    const calm = this.game.level.isEndless;
     const player = this.game.player;
     const pp = player.position;
     this.shardChainTimer -= dt;
+    this.rushTime = Math.max(0, this.rushTime - dt);
     if (this.shardChainTimer <= 0) this.shardChain = 0;
 
     // ---- gates -----------------------------------------------------------------------
@@ -1164,20 +1224,28 @@ export class CourseSystem {
       }
       g.markers.rotation.z += dt * 0.8;
       if (!g.resolved && interactive && prevZ < pp.z && g.position.z >= pp.z) {
+        // Both paths share one crossing plane, so only one result counts.
         g.resolved = true;
-        const d = Math.hypot(pp.x - g.position.x, pp.y - g.position.y);
-        if (d < GATE_RADIUS * 0.92) this._gatePassed(g);
-        else this._gateMissed(g);
+        let chosen = g;
+        if (g.partner) {
+          g.partner.resolved = true;
+          if (Math.abs(pp.x - g.partner.position.x) < Math.abs(pp.x - g.position.x)) chosen = g.partner;
+          this._release(chosen.partner);
+        }
+        const d = Math.hypot(pp.x - chosen.position.x, pp.y - chosen.position.y);
+        if (d < GATE_RADIUS * 0.92) this._gatePassed(chosen);
+        else this._gateMissed(chosen);
       }
       if (g.resolved) {
         g.flash = Math.max(0, g.flash - dt * 2.5);
         g.glowMaterial.color.copy(g.passed ? GATE_PASS : GATE_MISS).multiplyScalar(0.25 + 0.75 * g.flash);
       } else {
-        const pulse = 0.85 + 0.15 * Math.sin(this.time * 6 + g.position.z * 0.05);
-        g.glowMaterial.color.copy(GATE_IDLE).multiplyScalar(pulse);
+        const pulse = calm ? nearFade(pp.z - g.position.z) : 0.85 + 0.15 * Math.sin(this.time * 6 + g.position.z * 0.05);
+        const color = g.reward?.glow ?? (calm ? CALM_GATE : GATE_IDLE);
+        g.glowMaterial.color.copy(color).multiplyScalar(pulse);
         // the translucent disc fades out as the gate nears so it never washes over the camera
         const ahead = clamp((pp.z - g.position.z - 6) / 50, 0, 1);
-        g.discMaterial.color.copy(GATE_IDLE).multiplyScalar(0.05 * ahead);
+        g.discMaterial.color.copy(color).multiplyScalar(0.05 * ahead);
       }
       // once behind the ship it would sweep through the chase camera: retire it
       if (g.position.z > pp.z + 2.5 || g.position.z > DESPAWN_Z) this._release(g);
@@ -1274,8 +1342,8 @@ export class CourseSystem {
       r.angle += r.omega * dt;
       r.spinner.rotation.z = r.angle;
       const fade = nearFade(pp.z - r.position.z);
-      r.beamMaterial.color.copy(ROTOR_CORE).multiplyScalar(fade);
-      r.glowMaterial.opacity = ROTOR_GLOW_OPACITY * fade;
+      r.beamMaterial.color.copy(ROTOR_CORE).multiplyScalar(fade * (calm ? 0.24 : 1));
+      r.glowMaterial.opacity = calm ? 0 : ROTOR_GLOW_OPACITY * fade;
       if (!r.resolved && interactive && prevZ < pp.z && r.position.z >= pp.z) {
         r.resolved = true;
         const gap = r.clearance(pp.x, pp.y);
@@ -1334,15 +1402,16 @@ export class CourseSystem {
       }
       // blinking warning light: slow when idle, frantic when armed
       const rate = m.state === 'armed' ? 16 : 2.2;
-      const on = Math.sin(m.age * rate * Math.PI) > 0;
+      const on = calm || Math.sin(m.age * rate * Math.PI) > 0;
       m.light.visible = on;
-      m.sprite.scale.setScalar(on ? (m.state === 'armed' ? 5.5 : 3) : 0.001);
+      m.sprite.scale.setScalar(on ? (m.state === 'armed' ? 5.5 : 3) * (calm ? 0.55 : 1) : 0.001);
       if (m.position.z > DESPAWN_Z) this._release(m);
     }
 
     // ---- shards ------------------------------------------------------------------------
     let n = 0;
     const mesh = this.shardMesh;
+    mesh.material.color.copy(calm ? CALM_SHARD : GOLD_SHARD);
     for (const s of this.shards) {
       if (!s.active) continue;
       s.z += scroll;
@@ -1351,19 +1420,25 @@ export class CourseSystem {
         const dx = pp.x - s.x;
         const dy = pp.y - s.y;
         const dz = pp.z - s.z;
+        // Check the full path this frame, including boosted passes at low FPS.
+        const closestZ = clamp(pp.z, s.z - scroll, s.z);
+        const gap = pp.z - closestZ;
+        const pickupRadiusSq = this.rushTime > 0 ? 100 : 4.8;
+        if (dx * dx + dy * dy + gap * gap < pickupRadiusSq) {
+          this._collectShard(s);
+          continue;
+        }
         const d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 < 22 && s.z > pp.z - 8) {
+        const magnetRangeSq = this.rushTime > 0 ? 400 : 22;
+        if (d2 < magnetRangeSq && s.z > pp.z - 8) {
           // magnetic pull once close
           s.magnet = Math.min(1, s.magnet + dt * 4);
           const d = Math.sqrt(d2) || 1;
-          const step = Math.min(d, (10 + 40 * s.magnet) * dt);
+          const pull = this.rushTime > 0 ? 80 : 10 + 40 * s.magnet;
+          const step = Math.min(d, pull * dt);
           s.x += (dx / d) * step;
           s.y += (dy / d) * step;
           s.z += (dz / d) * step;
-        }
-        if (d2 < 4.8) {
-          this._collectShard(s);
-          continue;
         }
       }
       if (s.z > DESPAWN_Z) {
@@ -1372,7 +1447,7 @@ export class CourseSystem {
       }
       _e.set(0, s.spin, 0.3);
       _q.setFromEuler(_e);
-      const pulse = 1 + 0.15 * Math.sin(s.spin * 2);
+      const pulse = calm ? 1 : 1 + 0.15 * Math.sin(s.spin * 2);
       _s.set(pulse, pulse, pulse);
       _v.set(s.x, s.y, s.z);
       _m.compose(_v, _q, _s);
@@ -1404,7 +1479,7 @@ export class CourseSystem {
     w.root.rotation.x = Math.sin(w.age * 0.8) * 0.05;
     w.root.rotation.z = Math.sin(w.age * 0.9) * 0.06;
     const model = w.model;
-    if (model.turret) model.turret.lookAt(pp);
+    if (model.turret) model.turret.lookAt(player.targetPosition);
     const f = 1 + Math.sin(game.elapsed * 40 + w.age) * 0.08;
     for (const fl of model.flames) {
       fl.outer.scale.z = fl.length * f;
@@ -1414,7 +1489,7 @@ export class CourseSystem {
     w.flash = Math.max(0, w.flash - dt * 9);
     model.hullMaterial.emissive.copy(WARDEN_GLOW).lerp(WARDEN_FLASH, w.flash);
     // weapons: aimed bolts from the side cannons while it closes in
-    if (interactive && player.alive && w.position.z > -380 && w.position.z < pp.z - 45) {
+    if (interactive && player.alive && !player.cloaked && w.position.z > -380 && w.position.z < pp.z - 45) {
       w.fireTimer -= dt;
       if (w.fireTimer <= 0) {
         w.fireTimer = w.fireInterval * game.enemies.fireRateScale;
@@ -1456,10 +1531,27 @@ export class CourseSystem {
     g.disc.visible = false;
     _v.copy(g.position);
     _v.z -= 3;
-    game.effects.hitSparks(_v, 0.5, 3.5, 1.2, 16, -10);
+    if (!game.level.isEndless) game.effects.hitSparks(_v, 0.5, 3.5, 1.2, 16, -10);
     game.player.addEnergy(6);
     game.hud.popup(_v, this.streak >= 3 ? `PERFECT ×${this.streak} +${pts}` : `GATE +${pts}`, this.streak >= 3 ? 'big' : 'score');
     game.audio.playGate(this.streak);
+    if (g.arc) {
+      g.arc.hits++;
+      if (g.arc.hits === 3) {
+        game.score.stats.arcs++;
+        game.score.earnCoins(COINS.arc);
+        game.hud.notify(`PERFECT ARC · +${formatCoins(COINS.arc)} COINS`, 'good');
+      }
+    } else if (g.reward === PAYOUT) {
+      game.score.earnCoins(COINS.gate);
+      game.hud.notify(`GOLD GATE · +${formatCoins(COINS.gate)} COINS`, 'good');
+    } else if (g.reward === SERVICE) {
+      const hull = game.player.hull;
+      game.player.repair(20);
+      game.player.abilityCooldown = 0;
+      const repaired = Math.round(game.player.hull - hull);
+      game.hud.notify(repaired ? `+${repaired} HULL · ABILITY READY` : 'FULL HULL · ABILITY READY', 'good');
+    }
     game.level.onGatePassed?.(g);
   }
 
@@ -1470,8 +1562,10 @@ export class CourseSystem {
     g.flash = 1;
     g.passed = false;
     g.disc.visible = false;
-    game.hud.notify('GATE MISSED', 'warn');
-    game.audio.playGateMiss();
+    if (!game.level.isEndless) {
+      game.hud.notify('GATE MISSED', 'warn');
+      game.audio.playGateMiss();
+    }
     game.level.onGateMissed?.(g);
   }
 
@@ -1512,6 +1606,7 @@ export class CourseSystem {
     const game = this.game;
     const pts = game.score.add(COURSE_SCORES.closeCall);
     game.score.stats.closeCalls++;
+    game.closeCallTime = 0.45;
     _v.copy(game.player.position);
     _v.y += 1.6;
     _v.z -= 2;
@@ -1607,6 +1702,7 @@ export class CourseSystem {
     const game = this.game;
     const b = w.barrier;
     _v.copy(w.position);
+    game.effects.breakApart(w.model);
     this._releaseWarden(w);
     game.effects.explosion(_v, 2.6, null, 'fire');
     game.effects.shockwave(_v, 14, hdr(3.2, 1.2, 0.4));
@@ -1650,10 +1746,20 @@ export class CourseSystem {
     this.shardChainTimer = 1.4;
     game.score.add(COURSE_SCORES.shard);
     game.score.stats.shards++;
+    if (game.level.isEndless) {
+      game.score.earnCoins(COINS.shard);
+      if (this.shardChain >= RUSH_CHAIN && this.rushTime <= 0) {
+        this.rushTime = RUSH_DURATION;
+        game.score.activateMultiplier(RUSH_DURATION);
+        game.hud.notify('SHARD RUSH · MAGNET + DOUBLE POINTS', 'good');
+        game.audio.playSpeedUp();
+      }
+    }
     game.player.addEnergy(1.2);
     _v.set(s.x, s.y, s.z);
-    game.effects.hitSparks(_v, 3.4, 2.3, 0.5, 4);
+    if (!game.level.isEndless) game.effects.hitSparks(_v, 3.4, 2.3, 0.5, 4);
     game.audio.playShard(this.shardChain);
+    if (this.rushTime > 0) this.shardChain = 0;
   }
 
   /** Called by the collision system when a laser hits a mine. */
@@ -1672,7 +1778,7 @@ export class CourseSystem {
     game.effects.explosion(_v, 1.3, null, 'fire');
     game.audio.playExplosion(0.65, clamp(_v.x / 30, -1, 1));
     game.onExplosionNear(_v, 0.5);
-    if (m.byPlayer) {
+    if (m.byPlayer && player.alive) {
       const pts = game.score.add(COURSE_SCORES.mine);
       game.score.stats.minesDestroyed++;
       game.hud.popup(_v, `MINE +${pts}`, 'score');
@@ -1756,6 +1862,8 @@ export class CourseSystem {
     this.shardMesh.count = 0;
     this.streak = 0;
     this.shardChain = 0;
+    this.shardChainTimer = 0;
+    this.rushTime = 0;
     this.nextSegment = 0;
     this.lastGateX = 0;
     this.lastGateY = 0;

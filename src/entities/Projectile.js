@@ -210,12 +210,13 @@ export class ProjectileSystem {
     this.render();
   }
 
-  update(dt) {
-    this.time += dt;
+  update(worldDt, playerDt = worldDt) {
+    this.time += worldDt;
     const player = this.game.player;
     const ppos = player.position;
     for (const name in this.pools) {
       const pool = this.pools[name];
+      const dt = pool.def.owner === 'player' ? playerDt : worldDt;
       const recs = pool.records;
       for (let i = 0; i < recs.length; i++) {
         const r = recs[i];
@@ -226,7 +227,7 @@ export class ProjectileSystem {
 
         if (name === 'torpedo') {
           // Homing: rotate the velocity towards the player with a limited turn rate.
-          if (r.z < ppos.z - 14 && player.alive) {
+          if (r.z < ppos.z - 14 && player.alive && !player.cloaked) {
             _d.set(r.vx, r.vy, r.vz).normalize();
             _to.set(ppos.x - r.x, ppos.y - r.y, ppos.z - r.z).normalize();
             _d.lerp(_to, Math.min(1, 1.5 * dt)).normalize();

@@ -17,6 +17,7 @@ export const BINDINGS = {
   rollLeft: ['KeyQ'],
   rollRight: ['KeyE'],
   shield: ['KeyR'],
+  ability: ['KeyF'],
   camera: ['KeyC'],
   pause: ['Escape', 'KeyP'],
   mute: ['KeyM'],

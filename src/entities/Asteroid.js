@@ -175,6 +175,7 @@ export class AsteroidField {
           variant: v,
           isDebris,
           position: new THREE.Vector3(),
+          previous: new THREE.Vector3(),
           velocity: new THREE.Vector3(),
           quaternion: new THREE.Quaternion(),
           axis: new THREE.Vector3(0, 1, 0),
@@ -224,6 +225,7 @@ export class AsteroidField {
     r.decor = !!o.decor;
     r.scroll = o.scroll ?? 1;
     r.position.copy(o.position);
+    r.previous.copy(o.position);
     r.velocity.copy(o.velocity);
     r.size = o.size;
     const s = o.size;
@@ -261,6 +263,22 @@ export class AsteroidField {
       vel.y = (ty - _v.y) / t;
     }
     return this.spawn({ position: _v, velocity: vel, size, debris });
+  }
+
+  /** Commit to the ship's lane once. The first formation leaves both turns open. */
+  spawnFormation({ x, y }, z, opening) {
+    const angle = opening ? Math.PI / 2 : Math.random() * Math.PI;
+    const dx = Math.cos(angle) * 8;
+    const dy = Math.sin(angle) * 8;
+    _vel.set(0, 0, 0);
+    this.spawn({ position: _v.set(x, y, z), velocity: _vel, size: 2.8 });
+    for (const side of [-1, 1]) {
+      this.spawn({
+        position: _v.set(x + side * dx, y + side * dy, z + side * 4),
+        velocity: _vel,
+        size: randRange(1.8, 2.4),
+      });
+    }
   }
 
   /** Huge decorative asteroid drifting past outside the playable area. */
@@ -337,6 +355,7 @@ export class AsteroidField {
       for (const r of v.records) {
         if (!r.active) continue;
         count++;
+        r.previous.copy(r.position);
         r.position.x += r.velocity.x * dt;
         r.position.y += r.velocity.y * dt;
         r.position.z += (r.velocity.z + worldSpeed * r.scroll) * dt;

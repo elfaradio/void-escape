@@ -16,22 +16,18 @@
  *   boss       destroy the dreadnought, enter the portal (Final Escape)
  *   endless    survive as far as possible, sector after sector (Endless Run)
  *
- * Endless Run: the cruise speed climbs for the whole run (not per sector) and
- * the ship's handling loosens with it (see Player / speedStress). New obstacle
- * types are introduced one at a time, each with a hint the first time:
- * blast doors (shoot the locks), sliding barriers, blockade ships (destroy to
- * pass) and laser rotors.
+ * Endless Run: increasing cruise speed, open courses, paired reward gates
+ * and three-ring Comet Arcs. Each sector offers a bonus objective.
  *
  * Content is data-driven: each mission has a timed event schedule (tutorial
  * hints, enemy waves, power-up drops) plus continuous spawners whose rates
  * ramp up (gradual difficulty). The CourseSystem's segment generator lays out
  * gates, barriers, fences, shard trails and mines with per-mission weights.
- * Transitions animate the post-processing (warp zoom blur, white fade) and the
- * hyperspace tunnel; the expensive theme switch happens while the screen is white.
+ * Transitions hide theme changes behind a campaign warp or an Endless Run fade.
  */
 import * as THREE from 'three';
 import { clamp, lerp, randRange, smoothstep, weightedPick } from '../utils/MathUtils.js';
-import { SCORE_VALUES } from './ScoreManager.js';
+import { COINS, formatCoins, SCORE_VALUES } from './ScoreManager.js';
 
 export const LEVELS = [
   {
@@ -111,21 +107,16 @@ const SECTOR_TIME = 70;
 const CORE_BONUS = 300;
 const SECTOR_BONUS = 500;
 /** Endless Run cruise speed: starts here and climbs with total run time. */
-const ENDLESS_BASE_SPEED = 46;
-export const ENDLESS_MAX_SPEED = 118;
-const ENDLESS_RAMP = 0.2; // units/s gained per second of run time
-const ENDLESS_SECTOR_STEP = 4; // extra speed per sector cleared
+const ENDLESS_BASE_SPEED = 42;
+export const ENDLESS_MAX_SPEED = 92;
+const ENDLESS_RAMP = 0.12;
+const ENDLESS_SECTOR_STEP = 3;
 const SPEED_TIER = 12; // a "VELOCITY UP" call-out every 12 units of speed
 
-/**
- * Endless obstacles that arrive during the run: when the run reaches
- * (sector, time) the next segment is forced to this type and a hint explains it.
- */
-const ENDLESS_INTROS = [
-  { type: 'door', sector: 1, time: 10, keys: ['SPACE'], text: 'BLAST DOOR AHEAD — SHOOT ITS LOCKS TO OPEN IT' },
-  { type: 'slider', sector: 1, time: 28, keys: null, text: 'MOVING BARRIER — FOLLOW THE OPENING' },
-  { type: 'blockade', sector: 1, time: 46, keys: ['SPACE'], text: 'BLOCKADE SHIP IN THE OPENING — DESTROY IT TO PASS' },
-  { type: 'rotor', sector: 2, time: 8, keys: null, text: 'LASER ROTOR — SLIP BETWEEN THE SPINNING BEAMS' },
+const SECTOR_GOALS = [
+  { stat: 'gates', label: 'FLY THROUGH GATES', target: 6 },
+  { stat: 'shards', label: 'COLLECT SHARDS', target: 20 },
+  { stat: 'arcs', label: 'PERFECT ARC', target: 1 },
 ];
 const _v = new THREE.Vector3();
 
@@ -252,8 +243,7 @@ function buildSchedule(mission) {
     case 'endless':
       return [
         W(0.4, (lm) => {
-          // (also the run's first hint with key caps: its one-time layout cost lands while the course is empty)
-          if (lm.sector === 1) lm.hint(['W', 'A', 'S', 'D'], 'SPEED KEEPS CLIMBING — THE FASTER YOU FLY, THE LOOSER THE HANDLING', 4.5);
+          if (lm.sector === 1) lm.hint(['W', 'A', 'S', 'D'], 'DODGE OR SHOOT THE ROCKS · FOLLOW THE GOLD TRAIL', 5);
         }),
       ];
     default:
@@ -285,7 +275,6 @@ export class LevelManager {
     this.distance = 0;
     this.runTime = 0;
     this.speedTier = 0;
-    this.introduced = new Set();
   }
 
   get levelNumber() {
@@ -341,7 +330,6 @@ export class LevelManager {
     this.distanceScore = 0;
     this.runTime = 0;
     this.speedTier = 0;
-    this.introduced = new Set();
     this.startSector(1);
   }
 
@@ -373,19 +361,22 @@ export class LevelManager {
     this.mode = 'endless';
     this.index = -1;
     this.sector = n;
+    this.rockSpacing = 0;
+    this.nextArc = 0;
+    this.nextChoice = 9;
+    this.goal = SECTOR_GOALS[(n - 1) % SECTOR_GOALS.length];
+    this.goalStart = game.score.stats[this.goal.stat];
+    this.goalComplete = false;
     this.def = {
       number: n,
       name: `SECTOR ${n}`,
       location: info.name,
       theme: info.theme,
       music: 'run',
-      speed: 46,
+      speed: ENDLESS_BASE_SPEED,
       mission: 'endless',
-      objective: 'SURVIVE — FLY AS FAR AS YOU CAN',
-      briefing:
-        n === 1
-          ? 'Gates, barriers, blast doors, blockade ships and laser rotors. It never ends, and it only gets faster.'
-          : `Faster and denser. Reach sector ${n + 1} for another bonus.`,
+      objective: this.goal.label,
+      briefing: `Bonus goal · ${this.goal.label} × ${this.goal.target} for ${formatCoins(COINS.goal)} coins`,
     };
     this._beginStage(null);
     this.target = 0;
@@ -450,9 +441,12 @@ export class LevelManager {
       case 'cores':
         this.setObjective(`RECOVER DATA CORES  ${p}/${t}`);
         break;
-      case 'endless':
-        this.setObjective(`SURVIVE · SECTOR ${this.sector + 1} IN ${Math.max(0, Math.ceil(SECTOR_TIME - this.time))}s`, false);
+      case 'endless': {
+        const current = this.game.score.stats[this.goal.stat] - this.goalStart;
+        const goal = this.goalComplete ? 'BONUS SECURED' : `${this.goal.label} ${current}/${this.goal.target}`;
+        this.setObjective(`${goal} · ${Math.max(0, Math.ceil(SECTOR_TIME - this.time))}s`, false);
         break;
+      }
       default:
         this.setObjective(this.def.objective);
     }
@@ -512,10 +506,11 @@ export class LevelManager {
     const rampUp = smoothstep(0, 2.2, t);
     const rampDown = tr.switched ? 1 - smoothstep(0, 1.4, t - tr.switchTime) : 1;
     const k = Math.min(rampUp, rampDown);
-    this.speedMul = 1 + k * 7;
-    this.warp = k;
-    this.tunnel = k;
-    this.fadeColor.set(1, 1, 1);
+    this.speedMul = this.isEndless ? 1 : 1 + k * 7;
+    this.warp = this.isEndless ? 0 : k;
+    this.tunnel = this.warp;
+    if (this.isEndless) this.fadeColor.set(0.01, 0.025, 0.05);
+    else this.fadeColor.set(1, 1, 1);
     if (!tr.switched) {
       this.fade = smoothstep(2.0, 2.55, t);
       if (t >= 2.6) {
@@ -579,8 +574,7 @@ export class LevelManager {
             const next = this.sector + 1;
             this.beginWarp(() => this.startSector(next));
           } else {
-            const next = this.index + 1;
-            this.beginWarp(() => this.startLevel(next));
+            if (game.player.alive) game.openRefit();
           }
         }
         break;
@@ -603,14 +597,15 @@ export class LevelManager {
     }
 
     // world speed: stage cruise speed x transition x boost
-    game.worldSpeed = this.cruiseSpeed * this.speedMul * (1 + game.player.boostAmount * 0.75);
+    const thrust = 0.75 * game.player.loadout.engineMultiplier;
+    game.worldSpeed = this.cruiseSpeed * this.speedMul * (1 + game.player.boostAmount * thrust);
 
     // endless: distance flown (the HUD speed readout is worldSpeed x 24 m/s)
-    if (this.isEndless && this.phase !== 'idle' && game.player.alive) {
+    if (this.isEndless && this.phase === 'play' && !this.transition && game.player.alive) {
       const metres = game.worldSpeed * 24 * dt;
       this.distance += metres;
       game.score.stats.distance = this.distance;
-      if (this.phase === 'play') game.score.stats.topSpeed = Math.max(game.score.stats.topSpeed, Math.round(game.worldSpeed * 24));
+      game.score.stats.topSpeed = Math.max(game.score.stats.topSpeed, Math.round(game.worldSpeed * 24));
       this.distanceScore = (this.distanceScore ?? 0) + metres;
       while (this.distanceScore >= 250) {
         this.distanceScore -= 250;
@@ -636,17 +631,17 @@ export class LevelManager {
   }
 
   /**
-   * How hard the ship is to handle because of speed, 0..1 (Endless Run only).
-   * Drives the player's handling, camera rumble, engine pitch and speed blur.
+   * Normalized cruise speed, 0..1 (Endless Run only).
+   * Drives lateral speed, engine pitch and the speed readout.
    */
   get speedStress() {
     if (!this.isEndless || this.phase === 'idle') return 0;
     return clamp((this.endlessSpeed - ENDLESS_BASE_SPEED) / (ENDLESS_MAX_SPEED - ENDLESS_BASE_SPEED), 0, 1);
   }
 
-  /** Warp (zoom blur) amount for the post-process, 0..1. A touch of it sells high cruise speeds. */
+  /** Warp (zoom blur) amount for the post-process, 0..1. */
   get warpAmount() {
-    return Math.max(this.warp, this.portalWarp ?? 0, this.speedStress * 0.12);
+    return Math.max(this.warp, this.portalWarp ?? 0);
   }
 
   /** Hyperspace tunnel opacity, 0..1. */
@@ -709,8 +704,8 @@ export class LevelManager {
         debris = 0.3;
         break;
       case 'endless':
-        rate = lerp(0.4, 1.4, (this.endlessIntensity - 1) / 2);
-        aimed = 0.1;
+        rate = lerp(0.25, 0.85, (this.endlessIntensity - 1) / 2);
+        aimed = 0;
         debris = 0.25;
         break;
       default:
@@ -824,48 +819,48 @@ export class LevelManager {
     const game = this.game;
     const s = this.sector;
     const k = this.endlessIntensity;
-    const has = (type) => this.introduced.has(type);
-    // the next new obstacle type, once the run has got far enough
-    const intro = ENDLESS_INTROS.find(
-      (it) => !has(it.type) && (s > it.sector || (s === it.sector && this.time >= it.time)),
-    );
+    const arcDue = this.time >= this.nextArc && this.time < SECTOR_TIME - 16;
+    const choiceDue = this.time >= this.nextChoice && this.time < SECTOR_TIME - 12;
     const spawned = game.course.runGenerator(dt, game.worldSpeed, {
-      spacing: Math.max(30, 60 - s * 5),
+      spacing: Math.max(58, this.endlessSpeed * 0.85),
       intensity: k,
-      force: intro?.type ?? null,
+      force: arcDue ? 'arc' : choiceDue ? 'choice' : null,
       weights: {
-        gate: 2.0,
-        slalom: s >= 2 ? 0.8 : 0.3,
-        wall: 1.2,
-        fence: 1.1,
-        crossFence: s >= 3 ? 0.7 : 0,
+        gate: 2.2,
         shards: 1.0,
-        mines: s >= 2 ? 0.9 : 0.3,
-        door: has('door') ? (s >= 2 ? 1.1 : 0.8) : 0,
-        slider: has('slider') ? (s >= 2 ? 1.0 : 0.6) : 0,
-        blockade: has('blockade') ? (s >= 2 ? 0.8 : 0.45) : 0,
-        rotor: has('rotor') ? (s >= 3 ? 1.0 : 0.7) : 0,
+        mines: s >= 2 ? 0.8 : 0.35,
+        rotor: s >= 3 ? 0.35 : 0,
       },
     });
-    if (intro && spawned === intro.type) {
-      this.introduced.add(intro.type);
-      this.hint(intro.keys, intro.text, 5.5);
+    if (spawned === 'arc') this.nextArc += 18;
+    if (spawned === 'choice') this.nextChoice += 21;
+
+    // Keep pressure independent of the reward segment rolls. Wait for a gap
+    // between crossings so a formation never occupies a gate or rotor.
+    const speed = this.endlessSpeed;
+    this.rockSpacing -= game.worldSpeed * dt;
+    if (this.rockSpacing <= 0 && this.time < SECTOR_TIME - 3) {
+      const z = -speed * 2.8;
+      const overlaps = item => item.active && Math.abs(item.position.z - z) < speed * 0.7;
+      if (!game.course.gates.some(overlaps) && !game.course.rotors.some(overlaps)) {
+        game.asteroids.spawnFormation(game.player.position, z, this.time < 1);
+        this.rockSpacing = speed * lerp(3.6, 2.4, (k - 1) / 2);
+      }
     }
 
     // cruise speed steps: call out every tier
-    const speed = this.endlessSpeed;
     const tier = Math.floor((speed - ENDLESS_BASE_SPEED) / SPEED_TIER);
     if (tier > this.speedTier) {
       this.speedTier = tier;
       const max = speed >= ENDLESS_MAX_SPEED - 0.01;
-      game.hud.notify(max ? 'MAXIMUM VELOCITY — HANDLING CRITICAL' : `VELOCITY UP · ${Math.round(speed * 24)} M/S`, 'warn');
+      game.hud.notify(max ? 'MAXIMUM CRUISE SPEED' : `VELOCITY UP · ${Math.round(speed * 24)} M/S`, 'info');
       game.audio.playSpeedUp();
     }
 
     // hostiles join from sector 2
     if (s >= 2) {
       this.trickleTimer -= dt;
-      const minHostiles = Math.min(4, s - 1);
+      const minHostiles = Math.min(3, Math.floor(s / 2));
       if (this.trickleTimer <= 0 && game.enemies.count < minHostiles) {
         this.trickleTimer = Math.max(3, 7 - s);
         game.enemies.spawn(weightedPick({ scout: 3, fighter: s >= 3 ? 2 : 0, gunship: s >= 5 ? 0.4 : 0 }));
@@ -879,10 +874,17 @@ export class LevelManager {
       this.dropTimer = 12;
       const p = game.player;
       const cycle = ['energy', 'repair', 'shield', 'rapid', 'multiplier'];
-      const type = p.hull < 50 ? 'repair' : cycle[this.dropIndex++ % cycle.length];
+      const type = p.hullFraction < 0.5 ? 'repair' : cycle[this.dropIndex++ % cycle.length];
       this.drop(type);
     }
 
+    if (!this.goalComplete && game.score.stats[this.goal.stat] - this.goalStart >= this.goal.target) {
+      this.goalComplete = true;
+      game.score.stats.goals++;
+      game.score.earnCoins(COINS.goal);
+      game.hud.notify(`SECTOR GOAL · +${formatCoins(COINS.goal)} COINS`, 'good');
+      game.audio.playCheckpoint();
+    }
     this.updateObjective();
     if (this.time >= SECTOR_TIME) this.completeSector();
   }
@@ -896,8 +898,8 @@ export class LevelManager {
     const p = game.player;
     p.repair(20);
     p.energy = 100;
-    p.shield = 100;
-    this.setObjective('PREPARE FOR HYPERSPACE JUMP');
+    p.shield = p.loadout.shield;
+    this.setObjective('PREPARE FOR REFIT');
   }
 
   completeSector() {
@@ -1074,7 +1076,7 @@ export class LevelManager {
     if (Math.random() >= enemy.def.drop) return;
     const p = this.game.player;
     const weights = {
-      repair: p.hull < 50 ? 4 : 1.5,
+      repair: p.hullFraction < 0.5 ? 4 : 1.5,
       energy: p.energy < 50 ? 3 : 1.5,
       shield: 1,
       rapid: 1,
