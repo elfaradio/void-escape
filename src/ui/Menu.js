@@ -2,8 +2,8 @@
  * Menu
  * ---------------------------------------------------------------------------
  * All full-screen UI built with HTML/CSS on top of the WebGL canvas:
- * main menu, mission briefing, how to play, settings, high score, credits,
- * pause, game over and victory screens.
+ * main menu, mission briefing, endless-run briefing, how to play, settings,
+ * high score, credits, pause, game over and victory screens.
  *
  * Keyboard navigation: ↑/↓ (or W/S) move the focus, Enter/Space activate,
  * Escape goes back. Mouse hover and click work as usual.
@@ -12,6 +12,7 @@ import { formatTime } from '../utils/MathUtils.js';
 import { DIFFICULTY_PRESETS, QUALITY_PRESETS } from '../core/Settings.js';
 import { POWERUP_TYPES } from '../entities/PowerUp.js';
 import { LEVELS } from '../systems/LevelManager.js';
+import { SCORE_VALUES } from '../systems/ScoreManager.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -38,7 +39,8 @@ const SCREENS = {
         <div class="menu-tagline">One pilot. One ship. One way out.</div>
       </div>
       <nav class="menu-buttons">
-        <button data-action="briefing" class="btn btn-primary"><span>START MISSION</span></button>
+        <button data-action="briefing" class="btn btn-primary"><span>START CAMPAIGN</span></button>
+        <button data-action="endless-brief" class="btn"><span>ENDLESS RUN</span></button>
         <button data-action="howto" class="btn"><span>HOW TO PLAY</span></button>
         <button data-action="settings" class="btn"><span>SETTINGS</span></button>
         <button data-action="highscore" class="btn"><span>HIGH SCORE</span></button>
@@ -57,8 +59,9 @@ const SCREENS = {
         <p>The Ares Fleet is gone. The Hegemony ambushed us at Kepler-442 and burned every carrier in the line.
         Your interceptor, <b>VX-9 SPECTRE</b>, is the last ship still flying.</p>
         <p>A dormant hyperspace gate lies beyond the Tharsis dark system. Reach it, and you can still warn Earth.
-        Between you and the gate: a shattered asteroid belt, the patrol zone around the ruined station Erebus — and the
-        dreadnought that destroyed the fleet.</p>
+        Between you and the gate: a shattered asteroid belt, an obstacle range in a glacial rift, the patrol zone
+        around the ruined station Erebus, a minefield full of the fleet's lost data cores, and the dreadnought that
+        destroyed the fleet.</p>
       </div>
       <ol class="briefing-levels">
         ${LEVELS.map(
@@ -67,6 +70,25 @@ const SCREENS = {
       </ol>
       <div class="panel-actions">
         <button data-action="launch" class="btn btn-primary"><span>LAUNCH</span></button>
+        <button data-action="back" class="btn"><span>BACK</span></button>
+      </div>
+    </div>`,
+
+  endless: () => /* html */ `
+    <div class="panel">
+      <header class="panel-head"><span class="panel-tag">SIMULATOR // NO RETURN</span><h2>ENDLESS RUN</h2></header>
+      <div class="briefing-text">
+        <p>An endless obstacle run through every sector of the campaign. Fly through <b>nav gates</b>, thread
+        <b>energy barriers</b>, time the <b>laser fences</b>, grab <b>gold shards</b> and shoot <b>mines</b>.
+        Some obstacles only open if you act: shoot the locks off <b>blast doors</b> and destroy the
+        <b>blockade ships</b> that plug barrier openings. Moving barriers and spinning <b>laser rotors</b>
+        follow, and hostiles join from sector 2.</p>
+        <p>Your speed never stops climbing, and the faster you fly the harder the ship is to hold steady.
+        One life: how far can you get?</p>
+      </div>
+      <div class="endless-best" data-endless-best></div>
+      <div class="panel-actions">
+        <button data-action="endless" class="btn btn-primary"><span>START RUN</span></button>
         <button data-action="back" class="btn"><span>BACK</span></button>
       </div>
     </div>`,
@@ -83,11 +105,23 @@ const SCREENS = {
           <h3>SURVIVAL</h3>
           <ul class="howto-list">
             <li>Your ship always flies forward. Steer around asteroids or shoot them apart.</li>
-            <li><b>Hull</b> is your life. Asteroid impact −20, enemy bolt −10, ship collision −25.</li>
+            <li><b>Hull</b> is your life. Asteroid −20, enemy bolt −10, ship collision −25, barrier −26, laser fence −20, mine −22, blast door −36, blockade ship −34, laser rotor −22 (less on Easy and Normal).</li>
             <li><b>Energy</b> powers lasers and boost and recharges over time.</li>
             <li><b>Shield</b> absorbs damage while active but drains steadily. Toggle it smartly.</li>
             <li>A <b>barrel roll</b> lets enemy bolts pass through you.</li>
             <li>In the final battle, only glowing <b>weak points</b> take damage. Shielded systems open up phase by phase.</li>
+          </ul>
+          <h3>OBSTACLE COURSE</h3>
+          <ul class="howto-list">
+            <li><b class="c-green">Nav gates</b>: fly through the glowing ring. Several in a row build a streak bonus.</li>
+            <li><b class="c-red">Energy barriers</b>: red walls. Steer through the opening with the green frame.</li>
+            <li><b class="c-orange">Laser fences</b>: sweeping beams. Watch the rhythm and pass where the beam isn't.</li>
+            <li><b class="c-gold">Gold shards</b>: points and a little energy. Chains raise the pitch.</li>
+            <li><b class="c-red">Mines</b>: they beep when they arm. Shoot them first, and they set off their neighbours.</li>
+            <li><b class="c-orange">Blast doors</b> (Endless Run): solid walls. Shoot every lock on the seam and the door opens.</li>
+            <li><b class="c-red">Blockade ships</b> (Endless Run): a gunship plugging the only opening. Destroy it, then fly through.</li>
+            <li><b class="c-violet">Laser rotors</b> (Endless Run): spinning blades. Pass between them, away from the hub.</li>
+            <li>Endless speed climbs all run long: handling gets looser and turbulence pushes you around.</li>
           </ul>
           <h3>POWER-UPS</h3>
           <ul class="powerup-list">
@@ -151,9 +185,16 @@ const SCREENS = {
           <tr><td>Heavy gunship destroyed</td><td>500</td></tr>
           <tr><td>Asteroid destroyed</td><td>50</td></tr>
           <tr><td>Power-up collected</td><td>25</td></tr>
+          <tr><td>Nav gate (+50 per streak gate)</td><td>${SCORE_VALUES.gate}</td></tr>
+          <tr><td>Barrier threaded</td><td>${SCORE_VALUES.barrier}</td></tr>
+          <tr><td>Gold shard</td><td>${SCORE_VALUES.shard}</td></tr>
+          <tr><td>Mine destroyed</td><td>${SCORE_VALUES.mine}</td></tr>
+          <tr><td>Data core recovered</td><td>${SCORE_VALUES.core}</td></tr>
           <tr><td>Level complete</td><td>1000</td></tr>
           <tr><td>Dreadnought destroyed</td><td>5000</td></tr>
+          <tr><td>Endless: sector cleared</td><td>${SCORE_VALUES.sector} × sector</td></tr>
         </table>
+        <div class="endless-best" data-endless-best></div>
       </div>
       <div class="panel-actions">
         <button data-action="back" class="btn btn-primary"><span>BACK</span></button>
@@ -181,7 +222,7 @@ const SCREENS = {
       <div class="pause-info" data-pause-info></div>
       <nav class="menu-buttons menu-buttons-center">
         <button data-action="resume" class="btn btn-primary"><span>RESUME</span></button>
-        <button data-action="restart" class="btn"><span>RESTART MISSION</span></button>
+        <button data-action="restart" class="btn"><span>RESTART CAMPAIGN</span></button>
         <button data-action="settings" class="btn"><span>SETTINGS</span></button>
         <button data-action="quit" class="btn btn-danger"><span>MAIN MENU</span></button>
       </nav>
@@ -194,7 +235,7 @@ const SCREENS = {
       <dl class="result-stats" data-r-stats></dl>
       <nav class="menu-buttons menu-buttons-center">
         <button data-action="retry" class="btn btn-primary"><span>RETRY FROM CHECKPOINT</span></button>
-        <button data-action="restart" class="btn"><span>RESTART MISSION</span></button>
+        <button data-action="restart" class="btn"><span>RESTART CAMPAIGN</span></button>
         <button data-action="quit" class="btn"><span>MAIN MENU</span></button>
       </nav>
     </div>`,
@@ -365,6 +406,12 @@ export class Menu {
     }
     game.audio.playUIClick();
     switch (action) {
+      case 'endless-brief':
+        this.show('endless', { push: true });
+        break;
+      case 'endless':
+        game.startEndless();
+        break;
       case 'briefing':
       case 'howto':
       case 'settings':
@@ -402,21 +449,39 @@ export class Menu {
     const game = this.game;
     const el = this.screens[name];
     if (name === 'main') {
-      const best = game.score.high.score;
-      el.querySelector('[data-best]').textContent = best > 0 ? `PERSONAL BEST ${best}` : '';
+      const best = game.score.highs.campaign.score;
+      const run = game.score.highs.endless;
+      const parts = [];
+      if (best > 0) parts.push(`CAMPAIGN BEST ${best}`);
+      if (run.distance > 0) parts.push(`ENDLESS BEST ${(run.distance / 1000).toFixed(1)} KM`);
+      el.querySelector('[data-best]').textContent = parts.join(' · ');
+    } else if (name === 'endless') {
+      this._refreshEndlessBest(el);
     } else if (name === 'settings') {
       this._refreshSettings();
     } else if (name === 'highscore') {
-      const hs = game.score.high;
+      this._refreshEndlessBest(el);
+      const hs = game.score.highs.campaign;
       el.querySelector('[data-hs-value]').textContent = String(hs.score).padStart(7, '0');
       el.querySelector('[data-hs-date]').textContent = hs.date
         ? `SET ${new Date(hs.date).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }).toUpperCase()}`
         : 'NO RECORD YET — FLY A MISSION';
     } else if (name === 'pause') {
-      const lvl = game.level.def;
-      el.querySelector('[data-pause-info]').innerHTML =
-        `<span>LEVEL ${lvl.number} · ${esc(lvl.name)}</span><span>SCORE ${game.score.score}</span>`;
+      const level = game.level;
+      const lvl = level.def;
+      const where = level.isEndless
+        ? `ENDLESS · SECTOR ${level.sector} · ${(level.distance / 1000).toFixed(1)} KM`
+        : `LEVEL ${lvl.number} / ${LEVELS.length} · ${esc(lvl.name)}`;
+      el.querySelector('[data-pause-info]').innerHTML = `<span>${where}</span><span>SCORE ${game.score.score}</span>`;
+      el.querySelector('[data-action="restart"] span').textContent = level.isEndless ? 'RESTART RUN' : 'RESTART CAMPAIGN';
     }
+  }
+
+  _refreshEndlessBest(el) {
+    const run = this.game.score.highs.endless;
+    el.querySelector('[data-endless-best]').innerHTML = run.distance > 0
+      ? `<span>ENDLESS BEST</span><b>${(run.distance / 1000).toFixed(1)} KM</b><span>SECTOR ${run.sector} · ${run.score} PTS</span>`
+      : '<span>ENDLESS RUN</span><b>NO RECORD YET</b>';
   }
 
   _refreshSettings() {
@@ -443,14 +508,46 @@ export class Menu {
     const score = game.score;
     const st = score.stats;
     const el = this.screens[kind];
+    const endless = game.level.isEndless;
     el.querySelector('[data-r-score]').textContent = String(score.score).padStart(7, '0');
-    el.querySelector('[data-r-record]').hidden = !score.newHighScore;
+    const record = el.querySelector('[data-r-record]');
+    record.hidden = !(score.newHighScore || score.newBestDistance);
+    record.textContent = endless && score.newBestDistance ? 'NEW BEST DISTANCE' : 'NEW RECORD';
+    if (kind === 'gameover') {
+      el.querySelector('.panel-tag').textContent = endless ? 'RUN TERMINATED' : 'SIGNAL LOST';
+      el.querySelector('h2').textContent = endless ? 'RUN OVER' : 'MISSION FAILED';
+      el.querySelector('[data-action="restart"] span').textContent = endless ? 'RUN AGAIN' : 'RESTART CAMPAIGN';
+    }
+    if (endless) {
+      const best = score.highs.endless;
+      const rows = [
+        ['DISTANCE', `${(st.distance / 1000).toFixed(1)} KM`],
+        ['SECTOR REACHED', `${st.sector}`],
+        ['SURVIVAL TIME', formatTime(st.time)],
+        ['TOP SPEED', `${st.topSpeed} M/S`],
+        ['NAV GATES', `${st.gates} (${st.gatesMissed} MISSED)`],
+        ['DOORS · BLOCKADES', `${st.doors} · ${st.blockades}`],
+        ['BARRIERS · CLOSE CALLS', `${st.barriers} · ${st.closeCalls}`],
+        ['SHARDS · MINES', `${st.shards} · ${st.minesDestroyed}`],
+        ['ENEMIES DESTROYED', `${st.enemiesDestroyed}`],
+        ['BEST', `${(best.distance / 1000).toFixed(1)} KM · ${best.score} PTS`],
+      ];
+      el.querySelector('[data-r-stats]').innerHTML = rows
+        .map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`)
+        .join('');
+      const retry = el.querySelector('[data-action="retry"]');
+      if (retry) retry.hidden = true;
+      this.show(kind);
+      return;
+    }
     const rows = [
       ['SURVIVAL TIME', formatTime(st.time)],
-      ['LEVEL REACHED', `${st.levelReached} / 3`],
+      ['LEVEL REACHED', `${st.levelReached} / ${LEVELS.length}`],
       ['ENEMIES DESTROYED', `${st.enemiesDestroyed}`],
       ['  SCOUTS · FIGHTERS · GUNSHIPS', `${st.kills.scout} · ${st.kills.fighter} · ${st.kills.gunship}`],
       ['ASTEROIDS DESTROYED', `${st.asteroidsDestroyed}`],
+      ['NAV GATES · DATA CORES', `${st.gates} · ${st.cores}`],
+      ['MINES DESTROYED', `${st.minesDestroyed}`],
       ['ACCURACY', `${Math.round(score.accuracy * 100)}%`],
       ['DAMAGE TAKEN', `${Math.round(st.damageTaken)}`],
       ['POWER-UPS COLLECTED', `${st.powerUpsCollected}`],

@@ -9,6 +9,7 @@
  *   shield      8 s of full protection + shield recharge
  *   rapid       10 s of doubled fire rate with no energy cost
  *   multiplier  15 s of double points
+ *   core        data core: mission objective in the Minefield
  *
  * Power-ups are pooled, drift towards the player with the world scroll and
  * are magnetically pulled in when the ship flies close.
@@ -24,6 +25,7 @@ export const POWERUP_TYPES = {
   shield: { label: 'SHIELD BOOSTER', message: 'SHIELD BOOST — 8s PROTECTION', color: [0.6, 1.0, 3.6], css: '#7fb2ff' },
   rapid: { label: 'RAPID FIRE', message: 'RAPID FIRE — 10s', color: [3.2, 1.4, 0.25], css: '#ffb347' },
   multiplier: { label: 'SCORE MULTIPLIER', message: 'DOUBLE POINTS — 15s', color: [2.8, 0.55, 2.5], css: '#ff6bf0' },
+  core: { label: 'DATA CORE', message: 'MISSION OBJECTIVE — MINEFIELD', color: [3.4, 2.4, 0.5], css: '#ffd76a' },
 };
 
 const POOL_PER_TYPE = 3;
@@ -46,6 +48,15 @@ function createEmblem(type) {
     }
     case 'shield':
       return mergeParts([new THREE.IcosahedronGeometry(0.62, 1)], 0.3);
+    case 'core': {
+      // armoured data cube with a glowing octahedral heart
+      const parts = [];
+      for (const [x, y, z] of [[1, 1, 1], [-1, 1, 1], [1, -1, 1], [-1, -1, 1], [1, 1, -1], [-1, 1, -1], [1, -1, -1], [-1, -1, -1]]) {
+        parts.push(box(0.32, 0.32, 0.32, [x * 0.42, y * 0.42, z * 0.42]));
+      }
+      parts.push(new THREE.OctahedronGeometry(0.42, 0));
+      return mergeParts(parts, 0.3);
+    }
     case 'rapid': {
       // three upward chevron "rounds"
       const parts = [];
@@ -73,7 +84,7 @@ class PowerUp {
     this.coreMaterial = manager.coreMaterials[type];
     this.core = new THREE.Mesh(manager.emblems[type], this.coreMaterial);
     this.group.add(this.core);
-    if (type === 'shield') {
+    if (type === 'shield' || type === 'core') {
       this.cage = new THREE.Mesh(manager.cageGeometry, manager.cageMaterials[type]);
       this.group.add(this.cage);
     }

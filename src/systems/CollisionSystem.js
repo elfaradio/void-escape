@@ -13,12 +13,14 @@
  *   - Ship bodies use sphere–sphere overlap (|c1 - c2| < r1 + r2).
  *
  * Pairs handled:
- *   player lasers  → asteroids, enemies, torpedoes, boss weak points / hull
+ *   player lasers  → asteroids, enemies, torpedoes, mines, door locks, blockade
+ *                    ships, closed blast doors (absorbed), boss weak points / hull
  *   hostile shots  → player (shield bubble or hull spheres)
  *   player body    → asteroids, enemy ships
  */
 import * as THREE from 'three';
 import { clamp } from '../utils/MathUtils.js';
+import { COURSE_LAYOUT } from './CourseSystem.js';
 
 class SpatialHash {
   constructor(cellSize) {
@@ -157,7 +159,7 @@ export class CollisionSystem {
     const game = this.game;
     const scroll = game.worldSpeed * dt;
     let bestT = 2;
-    let bestType = 0; // 1 asteroid, 2 enemy, 3 torpedo
+    let bestType = 0; // 1 asteroid, 2 enemy, 3 torpedo, 4 mine
     let best = null;
 
     // asteroids (segment start shifted by the asteroid's motion this frame)
@@ -195,6 +197,43 @@ export class CollisionSystem {
         best = e;
       }
     }
+    // proximity mines (course system)
+    const course = game.course;
+    for (const m of course.mines) {
+      if (!m.active || Math.abs(m.position.z - b.z) > 40) continue;
+      const t = sweptHit(ax, ay, az, b.x, b.y, b.z, m.position.x, m.position.y, m.position.z, m.radius + 0.3);
+      if (t >= 0 && t < bestT) {
+        bestT = t;
+        bestType = 4;
+        best = m;
+      }
+    }
+    // shoot-to-pass targets: blast-door locks and blockade ships
+    for (const tg of course.targets) {
+      const w = tg.world;
+      if (Math.abs(w.z - b.z) > 40) continue;
+      const t = sweptHit(ax, ay, az, b.x, b.y, b.z, w.x, w.y, w.z, tg.radius);
+      if (t >= 0 && t < bestT) {
+        bestT = t;
+        bestType = 5;
+        best = tg;
+      }
+    }
+    // closed blast doors stop lasers (the armour itself takes no damage)
+    for (const d of course.doors) {
+      if (!d.active || d.state !== 'locked') continue;
+      const dz = d.position.z + 0.8;
+      if (az < dz || b.z > dz) continue;
+      const t = (az - dz) / Math.max(1e-6, az - b.z);
+      const hx = ax + (b.x - ax) * t;
+      const hy = ay + (b.y - ay) * t;
+      if (Math.abs(hx) > COURSE_LAYOUT.wallX + 2 || Math.abs(hy) > COURSE_LAYOUT.wallY + 1) continue;
+      if (t < bestT) {
+        bestT = t;
+        bestType = 6;
+        best = d;
+      }
+    }
     // torpedoes can be shot down
     game.projectiles.forEach('torpedo', (tp) => {
       const t = sweptHit(b.px, b.py, b.pz, b.x, b.y, b.z, tp.x, tp.y, tp.z, tp.radius + 0.4);
@@ -217,6 +256,22 @@ export class CollisionSystem {
         game.hud.hitMarker();
         game.audio.playHitMarker();
         best.hit(b.damage);
+      } else if (bestType === 4) {
+        game.hud.hitMarker();
+        game.course.shootMine(best);
+      } else if (bestType === 5) {
+        game.hud.hitMarker();
+        game.audio.playHitMarker();
+        game.course.hitTarget(best, b.damage, _hit);
+      } else if (bestType === 6) {
+        // armour: sparks, a ping, and a reminder where to shoot
+        game.score.stats.shotsHit--;
+        game.effects.hitSparks(_hit, 3, 2, 1, 5);
+        if (this.shieldPopupTimer <= 0) {
+          this.shieldPopupTimer = 1.2;
+          game.hud.popup(_hit, 'ARMOURED — SHOOT THE LOCKS', 'shield');
+          game.audio.playArmorPing();
+        }
       } else {
         best.hp -= b.damage;
         game.effects.hitSparks(_hit, 4, 1, 3, 6);

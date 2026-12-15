@@ -54,6 +54,16 @@ const MUSIC_MODES = {
     chords: [[48, 55, 60, 64, 67], [53, 60, 65, 69, 72], [50, 57, 62, 65, 69], [55, 62, 67, 71, 74]],
     cutoff: 2600, gain: 0.48, bpm: 0, chordTime: 5, drone: 0, arp: 0.7,
   },
+  // obstacle course / endless run: bright, driving four-on-the-floor
+  run: {
+    chords: [[45, 52, 57, 60, 64], [41, 48, 53, 57, 60], [43, 50, 55, 59, 62], [40, 47, 52, 55, 59]],
+    cutoff: 1700, gain: 0.3, bpm: 124, pattern: 'run', bars: 2, drone: 0, arp: 0,
+  },
+  // minefield: slow, tense pulse over a drone
+  mines: {
+    chords: [[38, 45, 50, 53, 56], [37, 44, 49, 52, 55], [36, 43, 48, 51, 54], [37, 44, 49, 52, 56]],
+    cutoff: 800, gain: 0.4, bpm: 96, pattern: 'tense', bars: 2, drone: 0.8, arp: 0,
+  },
   silent: { chords: [[45, 52, 57, 60, 64]], cutoff: 400, gain: 0, bpm: 0, chordTime: 999, drone: 0, arp: 0 },
 };
 
@@ -392,7 +402,7 @@ export class AudioManager {
   // Music
   // ---------------------------------------------------------------------------
 
-  /** @param {'menu'|'belt'|'station'|'approach'|'boss'|'portal'|'silent'} mode */
+  /** @param {'menu'|'belt'|'station'|'run'|'mines'|'approach'|'boss'|'portal'|'silent'} mode */
   setMusicMode(mode, force = false) {
     if (!MUSIC_MODES[mode]) return;
     if (mode === this.mode && !force) return;
@@ -481,6 +491,22 @@ export class AudioManager {
       if (s === 4 || s === 12) this._snare(t, 0.12);
       this._hat(t, s % 2 === 1 ? 0.035 : 0.018, 0.03);
       if (s === 0 && step % 32 === 0) this._stab(chord, t, 0.06);
+    } else if (m.pattern === 'run') {
+      const offbeat = s % 4 === 2;
+      if (s % 4 === 0) this._kick(t, 0.36);
+      if (offbeat) this._bass(root * 2, t, stepDur * 1.5, 0.11, 1500);
+      if (s % 4 === 3) this._bass(root, t, stepDur * 0.8, 0.07, 900);
+      this._hat(t, offbeat ? 0.04 : 0.016, 0.03);
+      if (s === 4 || s === 12) this._snare(t, 0.08);
+      if (s % 3 === 0) {
+        const note = chord[1 + ((step / 3) | 0) % (chord.length - 1)] + 12;
+        this._pluck(midi(note), t, 0.035, s < 8 ? -0.4 : 0.4);
+      }
+    } else if (m.pattern === 'tense') {
+      if (s === 0 || s === 10) this._kick(t, 0.3);
+      if (s % 4 === 0) this._bass(root, t, stepDur * 3, 0.1, 500);
+      if (s === 8) this._hat(t, 0.03, 0.12);
+      if (s === 14 && step % 32 === 14) this._pluck(midi(chord[4] + 12), t, 0.04, 0.5);
     }
   }
 
@@ -652,18 +678,22 @@ export class AudioManager {
    * @param {number} boost     0..1
    * @param {number} speedNorm 0..1 lateral speed for a subtle pitch shift
    */
-  updateEngine(dt, active, boost, speedNorm = 0) {
+  /**
+   * @param {number} speedNorm  lateral speed 0..1
+   * @param {number} stress     cruise-speed stress 0..1 (Endless Run): higher pitch, more wind roar
+   */
+  updateEngine(dt, active, boost, speedNorm = 0, stress = 0) {
     if (!this.ready) return;
     const t = this.ctx.currentTime;
     const on = active && !this.paused;
-    this.engineGain.gain.setTargetAtTime(on ? 0.07 + boost * 0.05 : 0, t, 0.12);
-    this.engineFilter.frequency.setTargetAtTime(220 + boost * 900 + speedNorm * 120, t, 0.1);
-    const pitch = 1 + boost * 0.45 + speedNorm * 0.06;
+    this.engineGain.gain.setTargetAtTime(on ? 0.07 + boost * 0.05 + stress * 0.02 : 0, t, 0.12);
+    this.engineFilter.frequency.setTargetAtTime(220 + boost * 900 + speedNorm * 120 + stress * 500, t, 0.1);
+    const pitch = 1 + boost * 0.45 + speedNorm * 0.06 + stress * 0.3;
     this.engineOscs[0].frequency.setTargetAtTime(46 * pitch, t, 0.15);
     this.engineOscs[1].frequency.setTargetAtTime(46.6 * pitch, t, 0.15);
     this.engineOscs[2].frequency.setTargetAtTime(92 * pitch, t, 0.15);
-    this.engineNoiseGain.gain.setTargetAtTime(on ? 0.02 + boost * 0.12 : 0, t, 0.15);
-    this.engineNoiseFilter.frequency.setTargetAtTime(400 + boost * 1400, t, 0.15);
+    this.engineNoiseGain.gain.setTargetAtTime(on ? 0.02 + boost * 0.12 + stress * 0.06 : 0, t, 0.15);
+    this.engineNoiseFilter.frequency.setTargetAtTime(400 + boost * 1400 + stress * 1100, t, 0.15);
   }
 
   // ---------------------------------------------------------------------------
@@ -910,6 +940,90 @@ export class AudioManager {
       this._tone({ type: 'sawtooth', f0: midi(n), t: t + i * 0.6, dur: i === 3 ? 3 : 0.8, attack: 0.08, gain: 0.05, reverb: 0.7, filter: { type: 'lowpass', f0: 1400, f1: 400 } });
       this._tone({ type: 'sine', f0: midi(n - 24), t: t + i * 0.6, dur: i === 3 ? 3 : 0.8, gain: 0.1, reverb: 0.4 });
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Obstacle course
+  // ---------------------------------------------------------------------------
+
+  /** Flying through a nav gate: a chime that climbs with the streak. */
+  playGate(streak = 1) {
+    if (!this._can(2)) return;
+    const t = this.ctx.currentTime;
+    const base = 72 + Math.min(streak - 1, 6) * 2;
+    [0, 4, 7, 12].forEach((iv, i) => {
+      this._tone({ type: 'triangle', f0: midi(base + iv), t: t + i * 0.045, dur: 0.5, gain: 0.06, pan: (i - 1.5) * 0.25, reverb: 0.5 });
+    });
+    this._noise({ t, dur: 0.35, gain: 0.05, filter: { type: 'bandpass', f0: 3000, f1: 9000, q: 2 }, reverb: 0.4 });
+  }
+
+  playGateMiss() {
+    if (!this._can(2)) return;
+    const t = this.ctx.currentTime;
+    this._tone({ type: 'sawtooth', f0: 220, f1: 110, t, dur: 0.35, gain: 0.06, filter: { type: 'lowpass', f0: 900 }, reverb: 0.2 });
+  }
+
+  /** Collecting a shard: short pluck, pitch rises along a chain. */
+  playShard(chain = 1) {
+    if (!this._can() || !this._gate('shard', 0.03)) return;
+    const t = this.ctx.currentTime;
+    const scale = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
+    const note = 76 + scale[Math.min(chain - 1, scale.length - 1)];
+    this._tone({ type: 'sine', f0: midi(note), t, dur: 0.18, gain: 0.05, reverb: 0.35 });
+    this._tone({ type: 'sine', f0: midi(note) * 2, t, dur: 0.08, gain: 0.015, reverb: 0.35 });
+  }
+
+  /** A proximity mine locks on: rapid beeps. */
+  playMineArm() {
+    if (!this._can(2) || !this._gate('mineArm', 0.15)) return;
+    const t = this.ctx.currentTime;
+    for (let i = 0; i < 3; i++) {
+      this._tone({ type: 'square', f0: 1400, t: t + i * 0.09, dur: 0.04, gain: 0.035, filter: { type: 'lowpass', f0: 3000 }, reverb: 0.1 });
+    }
+  }
+
+  /** Flying into an energy barrier or laser fence. */
+  playBarrierHit() {
+    if (!this._can(2) || !this._gate('barrier', 0.1)) return;
+    const t = this.ctx.currentTime;
+    this._noise({ t, dur: 0.4, gain: 0.22, filter: { type: 'bandpass', f0: 2400, f1: 300, q: 3 }, reverb: 0.3 });
+    this._tone({ type: 'sawtooth', f0: 160, f1: 40, t, dur: 0.45, gain: 0.16, crunch: true, filter: { type: 'lowpass', f0: 1200 }, reverb: 0.25 });
+  }
+
+  /** Squeezing past a beam: a quick airy swish. */
+  playCloseCall() {
+    if (!this._can(2) || !this._gate('closeCall', 0.15)) return;
+    const t = this.ctx.currentTime;
+    this._noise({ t, dur: 0.32, attack: 0.04, gain: 0.12, filter: { type: 'bandpass', f0: 5200, f1: 900, q: 2.2 }, reverb: 0.3 });
+    this._tone({ type: 'sine', f0: midi(88), f1: midi(95), t, dur: 0.18, gain: 0.03, reverb: 0.4 });
+  }
+
+  /** A blast-door lock gives way: metallic clank. */
+  playLockBreak() {
+    if (!this._can(2)) return;
+    const t = this.ctx.currentTime;
+    this._tone({ type: 'square', f0: 340, f1: 120, t, dur: 0.18, gain: 0.06, filter: { type: 'bandpass', f0: 1400, q: 4 }, reverb: 0.3 });
+    this._tone({ type: 'triangle', f0: 1240, t: t + 0.02, dur: 0.35, gain: 0.035, reverb: 0.4 });
+  }
+
+  /** Blast door blown open: clank, hydraulic hiss and a low rumble. */
+  playDoorOpen() {
+    if (!this._can(2)) return;
+    const t = this.ctx.currentTime;
+    this._tone({ type: 'square', f0: 220, f1: 70, t, dur: 0.25, gain: 0.08, filter: { type: 'lowpass', f0: 1600 }, reverb: 0.35 });
+    this._noise({ t: t + 0.05, dur: 0.9, attack: 0.05, gain: 0.16, filter: { type: 'highpass', f0: 2600, f1: 900 }, reverb: 0.45 });
+    this._tone({ type: 'sawtooth', f0: 55, f1: 38, t, dur: 0.8, gain: 0.09, filter: { type: 'lowpass', f0: 400 }, reverb: 0.3 });
+    [0, 4, 7].forEach((iv, i) => {
+      this._tone({ type: 'triangle', f0: midi(67 + iv), t: t + 0.12 + i * 0.05, dur: 0.4, gain: 0.04, reverb: 0.5 });
+    });
+  }
+
+  /** Endless Run cruise speed steps up: a rising turbine sweep. */
+  playSpeedUp() {
+    if (!this._can(2)) return;
+    const t = this.ctx.currentTime;
+    this._tone({ type: 'sawtooth', f0: 110, f1: 440, t, dur: 0.9, attack: 0.3, gain: 0.05, filter: { type: 'lowpass', f0: 500, f1: 3200, q: 4 }, reverb: 0.4 });
+    this._noise({ t, dur: 0.9, attack: 0.4, gain: 0.07, filter: { type: 'bandpass', f0: 600, f1: 4200, q: 1.4 }, reverb: 0.4 });
   }
 
   playUIHover() {

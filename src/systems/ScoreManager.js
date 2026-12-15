@@ -4,7 +4,7 @@
  * Score, the temporary x2 multiplier, combat statistics for the results
  * screens and the persistent high score (localStorage).
  */
-const HIGH_SCORE_KEY = 'void-escape.highscore.v1';
+const HIGH_SCORE_KEYS = { campaign: 'void-escape.highscore.v1', endless: 'void-escape.endless.v1' };
 
 export const SCORE_VALUES = {
   scout: 100,
@@ -16,30 +16,61 @@ export const SCORE_VALUES = {
   boss: 5000,
   weakPoint: 750,
   torpedo: 40,
+  gate: 150,
+  barrier: 100,
+  shard: 10,
+  mine: 60,
+  core: 300,
+  sector: 500,
+  lock: 40,
+  door: 200,
+  blockade: 400,
+  rotor: 100,
+  closeCall: 50,
 };
 
-function readHighScore() {
+const EMPTY_RECORD = () => ({ score: 0, date: null, distance: 0, sector: 0 });
+
+function readHighScore(mode) {
   try {
-    const raw = localStorage.getItem(HIGH_SCORE_KEY);
-    if (!raw) return { score: 0, date: null };
+    const raw = localStorage.getItem(HIGH_SCORE_KEYS[mode]);
+    if (!raw) return EMPTY_RECORD();
     const data = JSON.parse(raw);
-    return { score: Number(data.score) || 0, date: data.date || null };
+    return {
+      score: Number(data.score) || 0,
+      date: data.date || null,
+      distance: Number(data.distance) || 0,
+      sector: Number(data.sector) || 0,
+    };
   } catch {
-    return { score: 0, date: null };
+    return EMPTY_RECORD();
   }
 }
 
 export class ScoreManager {
   constructor() {
-    this.high = readHighScore();
+    /** Separate records for the campaign and the Endless Run. */
+    this.highs = { campaign: readHighScore('campaign'), endless: readHighScore('endless') };
+    this.mode = 'campaign';
     this.listeners = [];
     this.reset();
+  }
+
+  /** @param {'campaign'|'endless'} mode */
+  setMode(mode) {
+    this.mode = mode;
+  }
+
+  /** Record for the current mode. */
+  get high() {
+    return this.highs[this.mode];
   }
 
   reset() {
     this.score = 0;
     this.multiplierTime = 0;
     this.newHighScore = false;
+    this.newBestDistance = false;
     this.stats = {
       shotsFired: 0,
       shotsHit: 0,
@@ -52,6 +83,19 @@ export class ScoreManager {
       bossDefeated: false,
       time: 0,
       levelReached: 1,
+      gates: 0,
+      gatesMissed: 0,
+      barriers: 0,
+      shards: 0,
+      minesDestroyed: 0,
+      cores: 0,
+      distance: 0,
+      sector: 1,
+      doors: 0,
+      blockades: 0,
+      rotors: 0,
+      closeCalls: 0,
+      topSpeed: 0,
     };
   }
 
@@ -87,11 +131,20 @@ export class ScoreManager {
 
   /** Persists the high score if beaten. Returns true for a new record. */
   commit() {
-    if (this.score > this.high.score) {
-      this.high = { score: this.score, date: new Date().toISOString() };
-      this.newHighScore = true;
+    const high = this.high;
+    const endless = this.mode === 'endless';
+    const better = this.score > high.score || (endless && this.stats.distance > high.distance);
+    if (better) {
+      this.newHighScore = this.score > high.score;
+      this.newBestDistance = endless && this.stats.distance > high.distance;
+      this.highs[this.mode] = {
+        score: Math.max(this.score, high.score),
+        date: new Date().toISOString(),
+        distance: endless ? Math.max(this.stats.distance, high.distance) : 0,
+        sector: endless ? Math.max(this.stats.sector, high.sector) : 0,
+      };
       try {
-        localStorage.setItem(HIGH_SCORE_KEY, JSON.stringify(this.high));
+        localStorage.setItem(HIGH_SCORE_KEYS[this.mode], JSON.stringify(this.highs[this.mode]));
       } catch {
         // storage can be unavailable (private mode); the record still shows this session
       }
@@ -100,11 +153,13 @@ export class ScoreManager {
   }
 
   resetHighScore() {
-    this.high = { score: 0, date: null };
-    try {
-      localStorage.removeItem(HIGH_SCORE_KEY);
-    } catch {
-      // ignore
+    for (const mode of Object.keys(HIGH_SCORE_KEYS)) {
+      this.highs[mode] = EMPTY_RECORD();
+      try {
+        localStorage.removeItem(HIGH_SCORE_KEYS[mode]);
+      } catch {
+        // ignore
+      }
     }
   }
 }

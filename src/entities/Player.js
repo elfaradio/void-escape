@@ -232,11 +232,23 @@ export class Player {
     const pos = this.group.position;
 
     // ---- Steering ------------------------------------------------------------------
+    // Endless Run: the faster the cruise speed, the looser the handling. The
+    // ship answers the stick more slowly, keeps sliding after you let go and
+    // gets shoved around by turbulence (a little more top speed keeps it fair).
+    const stress = game.level.speedStress;
+    const grip = 1 - stress * 0.3;
+    const slip = 1 - stress * 0.45;
+    const reach = 1 + stress * 0.2;
     const ax = controllable ? input.axisX() : 0;
     let ay = controllable ? input.axisY() : 0;
     if (game.settings.get('invertY')) ay = -ay;
-    this.velocity.x = damp(this.velocity.x, ax * MAX_SPEED_X, ax !== 0 ? 5.5 : 3.8, dt);
-    this.velocity.y = damp(this.velocity.y, ay * MAX_SPEED_Y, ay !== 0 ? 5.5 : 3.8, dt);
+    this.velocity.x = damp(this.velocity.x, ax * MAX_SPEED_X * reach, ax !== 0 ? 5.5 * grip : 3.8 * slip, dt);
+    this.velocity.y = damp(this.velocity.y, ay * MAX_SPEED_Y * reach, ay !== 0 ? 5.5 * grip : 3.8 * slip, dt);
+    if (stress > 0.02 && controllable) {
+      const t = game.elapsed;
+      this.velocity.x += (Math.sin(t * 1.7) + 0.6 * Math.sin(t * 3.3 + 1.1)) * stress * 9 * dt;
+      this.velocity.y += (Math.sin(t * 1.3 + 0.7) + 0.5 * Math.sin(t * 2.9 + 2.3)) * stress * 6 * dt;
+    }
 
     // ---- Barrel roll (Q / E): quick sidestep with brief projectile evasion -------------------
     this.rollCooldown -= dt;
@@ -282,7 +294,9 @@ export class Player {
     this.bank = damp(this.bank, (-this.velocity.x / MAX_SPEED_X) * 0.8, 6, dt);
     this.pitch = damp(this.pitch, (this.velocity.y / MAX_SPEED_Y) * 0.28, 6, dt);
     this.yaw = damp(this.yaw, (-this.velocity.x / MAX_SPEED_X) * 0.14, 6, dt);
-    this.pivot.rotation.set(this.pitch, this.yaw, this.bank + rollAngle);
+    // airframe buffeting at high cruise speed
+    const buffet = stress * 0.018 * Math.sin(game.elapsed * 37) + stress * 0.012 * Math.sin(game.elapsed * 23 + 1.7);
+    this.pivot.rotation.set(this.pitch + buffet * 0.5, this.yaw, this.bank + rollAngle + buffet);
 
     // ---- Boost (Shift) ------------------------------------------------------------------------
     const wantBoost = controllable && input.isDown('boost') && this.energy > (this.boosting ? 0.5 : 8);

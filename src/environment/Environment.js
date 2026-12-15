@@ -2,12 +2,14 @@
  * Environment
  * ---------------------------------------------------------------------------
  * Owns everything that forms the backdrop of a level and switches between
- * three visual themes:
+ * five visual themes:
  *
- *   belt     Level 1 – blue/purple nebula, blue ocean planet, asteroid belt
- *   station  Level 2 – red/orange nebula, gas giant, destroyed orbital station,
- *            enemy fleet cruising in the distance
- *   dark     Level 3 – dark system, dim red dwarf, volcanic planet, storm
+ *   belt     Asteroid Belt – blue/purple nebula, blue ocean planet, asteroid belt
+ *   ice      The Gauntlet – teal glacial nebula, ringed ice giant, frozen moon
+ *   station  Hostile Territory – red/orange nebula, gas giant, destroyed orbital
+ *            station, enemy fleet cruising in the distance
+ *   toxic    Minefield – green/gold nebula, poisonous world, drifting wrecks
+ *   dark     Final Escape – dark system, dim red dwarf, volcanic planet, storm
  *            lightning in the nebula, the hyperspace portal
  *
  * A theme sets: the baked sky cube map + PMREM environment map, nebula cloud
@@ -97,6 +99,80 @@ export const THEMES = {
       },
     ],
     decor: { belt: false, station: true, ships: 3, lightning: false },
+  },
+
+  ice: {
+    sky: {
+      colorA: [0.02, 0.16, 0.24],
+      colorB: [0.08, 0.22, 0.36],
+      colorC: [0.55, 1.1, 1.3],
+      ambient: [0.003, 0.007, 0.01],
+      intensity: 0.5,
+      seed: 31.7,
+      band: 0.16,
+      sunStrength: 1.2,
+      galaxies: [
+        { dir: [0.6, 0.45, -0.65], size: 0.032, tilt: 0.6, rotation: 1.6, brightness: 0.45, color: [0.8, 1.0, 1.2] },
+      ],
+    },
+    sun: { dir: [0.45, 0.5, -0.7], color: 0xe8f6ff, skyColor: 0xd8f0ff },
+    env: { key: [4.6, 5.0, 5.4], fill: [0.2, 0.55, 0.75], fillDir: [-0.6, -0.2, 0.6], ground: [0.02, 0.05, 0.07] },
+    clouds: { colors: [[0.15, 0.6, 0.8], [0.25, 0.45, 0.95], [0.12, 0.75, 0.7]], opacity: 0.3 },
+    fog: { color: 0x04090d, near: 240, far: 560 },
+    lights: {
+      sun: { color: 0xeaf6ff, intensity: 3.3 },
+      fill: { color: 0x4fd0ff, intensity: 1.0, dir: [-0.6, -0.2, 0.6] },
+      hemi: { sky: 0x2a5a70, ground: 0x08121a, intensity: 0.55 },
+    },
+    grading: { exposure: 1.02, saturation: 1.06, contrast: 1.07, tint: [0.96, 1.01, 1.05], lift: [0.0, 0.008, 0.012], vignette: 0.42 },
+    dust: [0.7, 0.95, 1.0],
+    planets: [
+      {
+        type: 'gas', radius: 340, position: [600, 160, -1750],
+        colors: [[0.55, 0.72, 0.85], [0.8, 0.9, 0.95], [0.35, 0.55, 0.7], [0.95, 0.98, 1.0]],
+        atmosphere: [0.4, 0.8, 1.2], seed: 4.4, tilt: -0.3, spin: 0.004, atmosphereStrength: 0.9,
+        rings: { colorA: [0.7, 0.8, 0.9], colorB: [0.35, 0.45, 0.55], tilt: -0.35 },
+      },
+      {
+        type: 'rock', radius: 55, position: [-480, -190, -1500],
+        colors: [[0.6, 0.66, 0.72], [0.8, 0.85, 0.9], [0.92, 0.95, 0.98], [0.45, 0.5, 0.56]],
+        atmosphere: [0.4, 0.6, 0.8], seed: 8.2, tilt: 0.2, spin: 0.008, atmosphereStrength: 0.3,
+      },
+    ],
+    decor: { belt: true, station: false, ships: 0, lightning: false },
+  },
+
+  toxic: {
+    sky: {
+      colorA: [0.04, 0.16, 0.05],
+      colorB: [0.2, 0.22, 0.03],
+      colorC: [0.6, 1.1, 0.3],
+      ambient: [0.004, 0.008, 0.003],
+      intensity: 0.46,
+      seed: 41.9,
+      band: 0.11,
+      sunStrength: 1.1,
+      galaxies: [{ dir: [-0.55, 0.5, -0.65], size: 0.03, tilt: 0.4, rotation: 2.4, brightness: 0.35, color: [1.0, 1.1, 0.7] }],
+    },
+    sun: { dir: [-0.5, 0.4, -0.75], color: 0xf4ffd0, skyColor: 0xe8ffb0 },
+    env: { key: [4.2, 4.8, 2.6], fill: [0.35, 0.7, 0.2], fillDir: [0.6, -0.3, 0.6], ground: [0.03, 0.05, 0.02] },
+    clouds: { colors: [[0.35, 0.75, 0.15], [0.7, 0.65, 0.1], [0.15, 0.55, 0.3]], opacity: 0.3 },
+    fog: { color: 0x050a04, near: 240, far: 560 },
+    lights: {
+      sun: { color: 0xf0ffd6, intensity: 3.0 },
+      fill: { color: 0x7dff5a, intensity: 0.9, dir: [0.6, -0.3, 0.6] },
+      hemi: { sky: 0x3a5a20, ground: 0x0a1006, intensity: 0.5 },
+    },
+    grading: { exposure: 1.0, saturation: 1.05, contrast: 1.08, tint: [0.99, 1.03, 0.95], lift: [0.004, 0.01, 0.0], vignette: 0.46 },
+    dust: [0.85, 1.0, 0.6],
+    planets: [
+      {
+        type: 'lava', radius: 320, position: [-600, -220, -1700],
+        colors: [[0.06, 0.08, 0.04], [0.12, 0.16, 0.07], [0.2, 0.24, 0.1], [0.05, 0.06, 0.03]],
+        atmosphere: [0.6, 1.2, 0.3], glow: [0.8, 3.2, 0.4], seed: 12.6, tilt: 0.4, spin: 0.005, atmosphereStrength: 0.85,
+      },
+    ],
+    decor: { belt: false, station: false, ships: 2, lightning: false },
   },
 
   dark: {

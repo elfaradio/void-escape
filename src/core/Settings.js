@@ -12,12 +12,13 @@ const STORAGE_KEY = 'void-escape.settings.v1';
  * Difficulty presets. damage: multiplier on damage the player takes;
  * asteroids: asteroid spawn rate; enemyFire: enemy reload time (> 1 = slower);
  * hostiles: share of each enemy formation that spawns; hullRegen: hull points
- * per second repaired after 4 s without taking damage.
+ * per second repaired after 4 s without taking damage; speedRamp: how fast the
+ * Endless Run cruise speed climbs.
  */
 export const DIFFICULTY_PRESETS = {
-  easy: { label: 'EASY', damage: 0.45, asteroids: 0.55, enemyFire: 1.7, hostiles: 0.6, hullRegen: 2.5 },
-  normal: { label: 'NORMAL', damage: 0.7, asteroids: 0.8, enemyFire: 1.25, hostiles: 0.8, hullRegen: 1 },
-  hard: { label: 'HARD', damage: 1, asteroids: 1, enemyFire: 1, hostiles: 1, hullRegen: 0 },
+  easy: { label: 'EASY', damage: 0.45, asteroids: 0.55, enemyFire: 1.7, hostiles: 0.6, hullRegen: 2.5, speedRamp: 0.75 },
+  normal: { label: 'NORMAL', damage: 0.7, asteroids: 0.8, enemyFire: 1.25, hostiles: 0.8, hullRegen: 1, speedRamp: 1 },
+  hard: { label: 'HARD', damage: 1, asteroids: 1, enemyFire: 1, hostiles: 1, hullRegen: 0, speedRamp: 1.25 },
 };
 
 export const QUALITY_PRESETS = {

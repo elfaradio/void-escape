@@ -41,6 +41,8 @@ export class CameraController {
     this.mode = 0;
     this.transition = 1; // 0..1 progress of the mode transition
     this.trauma = 0;
+    /** Continuous low shake (0..1), e.g. high cruise speed in the Endless Run. */
+    this.rumble = 0;
     this.shakeScale = 1; // user setting (0 = off)
     this.noise = new SimplexNoise(mulberry32(1337));
     this.time = 0;
@@ -170,7 +172,7 @@ export class CameraController {
   _applyShake(dt) {
     const cam = this.camera;
     this.trauma = Math.max(0, this.trauma - dt * 1.4);
-    const shake = this.trauma * this.trauma * this.shakeScale;
+    const shake = (this.trauma * this.trauma + this.rumble * 0.22) * this.shakeScale;
     const t = this.time * 22;
     const n = this.noise;
     cam.position.copy(this.basePosition);

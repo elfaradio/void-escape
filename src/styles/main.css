@@ -459,8 +459,8 @@ h3 {
 
 .briefing-levels {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
   margin: 22px 0 0;
   padding: 0;
   list-style: none;
@@ -745,6 +745,48 @@ input[type='range']:focus::-webkit-slider-thumb {
   letter-spacing: 0.12em;
   color: var(--cyan);
   text-shadow: var(--glow);
+}
+
+.endless-best {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  margin: 22px 0 4px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  background: rgba(77, 255, 154, 0.05);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  color: var(--muted);
+}
+
+.endless-best b {
+  font-family: var(--font-display);
+  font-size: 22px;
+  letter-spacing: 0.1em;
+  color: var(--green);
+}
+
+.howto-list .c-green {
+  color: var(--green);
+}
+
+.howto-list .c-red {
+  color: var(--red);
+}
+
+.howto-list .c-orange {
+  color: var(--orange);
+}
+
+.howto-list .c-gold {
+  color: #ffd76a;
+}
+
+.howto-list .c-violet {
+  color: #ff6ad5;
 }
 
 .highscore-date {
@@ -1262,6 +1304,30 @@ input[type='range']:focus::-webkit-slider-thumb {
   font-weight: 700;
   color: var(--cyan);
   text-shadow: var(--glow);
+}
+
+.hud-speed.is-fast b {
+  color: var(--orange);
+  text-shadow: 0 0 12px rgba(255, 179, 71, 0.6);
+}
+
+.hud-speed.is-max b {
+  color: var(--red);
+  text-shadow: 0 0 14px rgba(255, 59, 78, 0.7);
+  animation: hud-speed-max 0.6s ease-in-out infinite alternate;
+}
+
+@keyframes hud-speed-max {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.65;
+  }
+}
+
+.hud-flight-row b.is-warn {
+  color: var(--orange);
 }
 
 .hud-speed span {

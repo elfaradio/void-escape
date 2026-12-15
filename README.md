@@ -3,8 +3,12 @@
 **A cinematic 3D space survival shooter for the browser, built with Three.js.**
 
 > *Year 2187. The Ares Fleet has been destroyed at Kepler-442. You are the last pilot still flying.
-> Escape the asteroid belt, break through the Hegemony patrol zone, defeat the dreadnought that
-> guards the Tharsis Gate — and jump to hyperspace.*
+> Escape the asteroid belt, run the glacial obstacle range, break through the Hegemony patrol,
+> recover the fleet's data cores from a minefield, defeat the dreadnought that guards the
+> Tharsis Gate — and jump to hyperspace.*
+
+Two ways to play: a **five-level campaign**, each level with its own mission, and an
+**Endless Run**, an infinite obstacle course that keeps getting faster and harder to handle.
 
 Every ship, asteroid, planet, nebula, texture, sound effect and music track in the game is
 **generated procedurally at runtime**. No external art or audio files are needed, and the game
@@ -45,8 +49,8 @@ npm run preview    # serve the production build locally
 
 ## How to play
 
-Your ship always flies forward. Steer around hazards, shoot what you can, and survive
-until the end of each level.
+Your ship always flies forward. Steer around hazards, shoot what you can, and complete each
+level's mission (shown under the level name at the top of the screen).
 
 | Key | Action |
 | --- | --- |
@@ -73,7 +77,8 @@ Menus can be driven with the keyboard (↑ ↓, Enter, Esc) or the mouse.
 | Shield | 100 | While active it absorbs damage and drains 7/s; recharges when off |
 | Score | 0 | High score is stored in `localStorage` |
 
-**Damage:** asteroid impact −20 · enemy projectile −10 · collision with an enemy ship −25.
+**Damage:** asteroid impact −20 · enemy projectile −10 · collision with an enemy ship −25 ·
+energy barrier −26 · laser fence −20 · mine blast −22 (scaled down on Easy and Normal).
 
 ### Power-ups
 
@@ -84,6 +89,25 @@ Menus can be driven with the keyboard (↑ ↓, Enter, Esc) or the mouse.
 | Shield booster (blue sphere) | 8 s of full protection, +50 shield charge |
 | Rapid fire (orange rounds) | 10 s of double fire rate with no energy cost |
 | Score multiplier (magenta knot) | ×2 points for 15 s |
+| Data core (gold cube) | Minefield mission objective, +300 |
+
+### Obstacle course
+
+The Gauntlet, the Minefield and Endless Run use these course elements:
+
+| Element | What to do |
+| --- | --- |
+| **Nav gate** (glowing green ring) | Fly through the centre. Consecutive gates build a streak bonus. |
+| **Energy barrier** (red hexagon wall) | Steer through the opening outlined in green. |
+| **Laser fence** (sweeping red beams) | Watch the rhythm and pass where the beam isn't. |
+| **Gold shards** | Fly through the trails for points and a little energy. |
+| **Proximity mine** (spiked sphere, blinking light) | Beeps when it arms. Shoot it first; it sets off nearby mines. |
+| **Blast door** (armoured wall, yellow hazard seam) *Endless Run* | Solid from edge to edge. Shoot every lock on the seam and the halves slide apart. Reach it closed and you smash into it. |
+| **Blockade ship** (gunship in an orange-shielded opening) *Endless Run* | Its shield seals the only opening and it shoots back. Destroy it, then fly through. |
+| **Moving barrier** *Endless Run* | An energy barrier whose opening slides side to side or up and down. Follow it. |
+| **Laser rotor** (magenta blades in a ring) *Endless Run* | Spinning blades through a hub. Pass between them, away from the hub. |
+
+Squeezing past a laser fence or rotor blade by a hair scores a **close call** bonus.
 
 ### Scoring
 
@@ -96,18 +120,40 @@ Menus can be driven with the keyboard (↑ ↓, Enter, Esc) or the mouse.
 | Power-up collected | 25 |
 | Torpedo shot down | 40 |
 | Boss weak point destroyed | 750 |
+| Nav gate (+50 for each gate in a streak, up to +200) | 150 |
+| Energy barrier threaded | 100 |
+| Gold shard | 10 |
+| Mine destroyed | 60 |
+| Blast-door lock destroyed / door breached | 40 / 200 |
+| Blockade ship destroyed | 400 |
+| Laser rotor passed | 100 |
+| Close call (fence or rotor) | 50 |
+| Data core recovered | 300 |
 | Level complete | 1000 |
 | Dreadnought destroyed | 5000 |
+| Endless Run: sector cleared | 500 × sector |
+| Endless Run: distance | 5 per 250 m |
 
-### Levels
+The campaign and Endless Run keep separate records in `localStorage`. Endless Run also
+records your best distance.
 
-1. **Asteroid Belt** (60 s) — blue/purple nebula and a blue ocean planet. A dense asteroid field
-   that gets thicker over time, station debris, energy crystals to collect, and tutorial hints.
-   Checkpoint at 30 s.
-2. **Hostile Territory** (90 s) — red/orange nebula, a ringed gas giant and the wreck of orbital
-   station *Erebus*. Waves of scouts, fighters and heavy gunships, a distant enemy fleet,
-   repair and shield drops. Checkpoint at 45 s. When the timer ends, the remaining hostiles retreat.
-3. **Final Escape** — a dark system with a volcanic planet and storm lightning in the nebula.
+### Campaign levels
+
+Each level ends when its mission is complete, and the HUD shows your progress.
+
+1. **Asteroid Belt**: *collect 6 energy crystals.* Blue/purple nebula and a blue ocean planet.
+   A dense asteroid field that gets thicker over time, and tutorial hints. Checkpoint at 30 s.
+2. **The Gauntlet**: *fly through 12 nav gates.* A glacial rift with a ringed ice giant. An
+   obstacle range of gates, energy barriers, laser fences and shard trails that speeds up as you
+   progress. Checkpoint at 6 gates.
+3. **Hostile Territory**: *destroy the patrol* (14 hostiles on Hard, fewer on Easy and Normal).
+   Red/orange nebula, a ringed gas giant and the wreck of orbital station *Erebus*. Waves of
+   scouts, fighters and heavy gunships. Checkpoint at 45 s. Once the patrol is broken, the
+   survivors retreat.
+4. **Minefield**: *recover 5 data cores.* A green nebula around a poisonous world. Each core
+   drifts inside a ring of proximity mines. Shoot a path, then fly into the core. Scouts
+   harass you. Checkpoint at 3 cores.
+5. **Final Escape**: a dark system with a volcanic planet and storm lightning in the nebula.
    The **KHARON-class dreadnought** warps in. It has three phases and five destructible weak points:
    - *Phase 1:* two turret batteries (aimed volleys, plasma fans).
    - *Phase 2:* missile battery and siege cannon (homing torpedoes, spiral streams, scout escorts).
@@ -116,15 +162,46 @@ Menus can be driven with the keyboard (↑ ↓, Enter, Esc) or the mouse.
    Shielded weak points (shown with dashed cyan markers) only open up in their phase. Destroy the
    core, then fly through the hyperspace portal to win.
 
-Game over offers **Retry from checkpoint**, **Restart mission** or **Main menu**.
+Game over offers **Retry from checkpoint**, **Restart campaign** or **Main menu**.
 
----
+### Endless Run
+
+Start it from the main menu. It's an endless runner through all five backdrops: gates,
+barriers, fences, shards and mines, with hostiles joining from sector 2. Each sector lasts
+70 seconds. Clearing one gives a bonus, then a hyperspace jump into the next, which is denser.
+You have one life, and the HUD shows the distance flown.
+
+**Obstacles you have to act on** arrive one at a time, each with a hint the first time:
+
+| Arrives | Obstacle |
+| --- | --- |
+| Sector 1, ~10 s | **Blast door**: shoot its locks (1 lock early, up to 3 later) |
+| Sector 1, ~28 s | **Moving barrier** |
+| Sector 1, ~46 s | **Blockade ship**: destroy it to open the barrier (tougher and faster-firing later) |
+| Sector 2, ~8 s | **Laser rotor** (2 blades, 3 blades and faster spin later) |
+
+**Speed never stops climbing.** The cruise speed rises with total run time (not per sector)
+from about 1100 m/s to a cap of about 2800 m/s, with a "VELOCITY UP" call-out every step. On
+Normal it reaches roughly 1400 m/s after sector 1, 1900 after sector 2, 2300 after sector 3
+and the cap during sector 5 (Easy climbs 25% slower, Hard 25% faster). The faster you go, the
+harder the ship is to hold:
+
+- the stick responds more slowly and the ship keeps sliding after you let go,
+- turbulence pushes it around, so you keep correcting,
+- the airframe buffets, the camera rumbles, the engine pitch climbs and the screen edges blur.
+
+The HUD's speed readout turns orange, then red at the cap, and the **HANDLING** line reads
+NOMINAL → LOOSE → TURBULENT → CRITICAL. Top lateral speed rises a little, so dodging is still
+possible at full speed.
 
 ### Difficulty
 
 Choose **Easy**, **Normal** (default) or **Hard** in Settings. Lower difficulties reduce the
 damage you take, spawn fewer asteroids and enemies, slow enemy fire, and slowly repair the
-hull once you've gone 4 seconds without being hit. Hard keeps the full tuning.
+hull once you've gone 4 seconds without being hit. Hard keeps the full tuning. The difficulty
+also sets how quickly the Endless Run speed climbs.
+
+---
 
 ## Features
 
@@ -132,7 +209,12 @@ hull once you've gone 4 seconds without being hit. Hard keeps the full tuning.
   nozzles, panel lines, nav lights), with engine flames, ion trails, recoil and muzzle flashes,
   banking and barrel rolls.
 - Three enemy classes with state-machine AI, plus a multi-phase boss with destructible weak points.
-- Procedural environment: a 12 000-star celestial sphere with a galactic band, a nebula sky baked
+- Five campaign missions (collect, obstacle course, combat, minefield salvage, boss) and an
+  Endless Run whose speed climbs all run long while the handling loosens.
+- Obstacle course: nav gates with streak bonuses, hexagon force-field barriers, sweeping laser
+  fences, instanced shard trails, and proximity mines that set off chain reactions. Endless Run
+  adds shoot-to-open blast doors, blockade ships, moving barriers and spinning laser rotors.
+- Five procedural backdrops built from a 12 000-star celestial sphere with a galactic band, a nebula sky baked
   into a cube map, volumetric-looking nebula clouds, shader planets with atmospheres and rings,
   a distant asteroid belt, the station wreck, an enemy fleet, lightning storms and a hyperspace portal.
 - Post-processing: HDR rendering, bloom, ACES tone mapping, colour grading, vignette, damage
@@ -175,7 +257,7 @@ void-escape/
     │   ├── Boss.js            Dreadnought state machine and attack patterns
     │   ├── Asteroid.js        Procedural rocks, instanced field, distant belt
     │   ├── Projectile.js      Pooled, instanced lasers / bolts / orbs / torpedoes
-    │   └── PowerUp.js         Five power-up types
+    │   └── PowerUp.js         Power-ups and the data-core pickup
     ├── models/
     │   ├── PlayerShipModel.js Procedural player ship
     │   ├── EnemyModels.js     Procedural enemy ships
@@ -184,7 +266,8 @@ void-escape/
     ├── systems/
     │   ├── CollisionSystem.js Spatial hash + swept sphere tests
     │   ├── ParticleSystem.js  GPU point particles, explosions, shockwaves
-    │   ├── LevelManager.js    Level flow, spawn schedules, transitions
+    │   ├── LevelManager.js    Campaign missions, Endless Run, spawn schedules, transitions
+    │   ├── CourseSystem.js    Gates, barriers, fences, shards, mines, blast doors, blockades, rotors
     │   ├── AudioManager.js    Procedural Web Audio sound and music
     │   └── ScoreManager.js    Score, multiplier, stats, high score
     ├── environment/
@@ -197,7 +280,8 @@ void-escape/
     │   └── Wreckage.js        Station wreck and distant capital ships
     ├── ui/
     │   ├── HUD.js             DOM HUD + Canvas2D overlay
-    │   └── Menu.js            All menu screens
+    │   ├── Menu.js            All menu screens
+    │   └── SoundBadge.js      "Sound off / muted" indicator
     ├── utils/
     │   ├── MathUtils.js       Damping, easing, RNG, noise, segment tests
     │   ├── GeometryUtils.js   Lofting, extrusion, lathe, merging, crease normals
@@ -222,9 +306,26 @@ behaves the same at 30, 60 or 144 FPS.
 stops calling the update functions, so movement, timers and spawns all freeze.
 
 **Level flow.** [LevelManager.js](src/systems/LevelManager.js) gives each level its own small
-state machine (`intro → play → clearing → complete → warp`, and for level 3
-`approach → boss → bossDeath → portal → exit`). Content is data-driven: a timed event schedule
-(waves, drops, hints, warnings) plus continuous spawners whose rates ramp up with progress.
+state machine (`intro → play → clearing → complete → warp`, and for the final level
+`approach → boss → bossDeath → portal → exit`). Every level has a mission type (`crystals`,
+`gates`, `hostiles`, `cores`, `boss`) that decides its spawners and its completion check.
+Content is data-driven: a timed event schedule (waves, drops, hints, warnings) plus continuous
+spawners whose rates ramp up with progress. Endless Run reuses the same machinery, one sector
+at a time.
+
+**Obstacle course.** [CourseSystem.js](src/systems/CourseSystem.js) lays out course *segments*
+(gate slalom, barrier, fence, shard trail, mine cluster, blast door, blockade, moving barrier,
+laser rotor) with a distance-based generator. Each level passes its own weights and intensity;
+Endless Run can also force a segment type to introduce it. Gates, barriers, doors, fences and
+rotors are thin in Z, so they are resolved exactly in the frame they cross the ship's plane
+(a rotor tests the ship's distance to each rotating blade line). Door locks and blockade ships
+are laser targets for the collision system, aim assist and HUD; a closed door's armour stops
+lasers. The barrier force field is a world-space hexagon shader, blast-door armour is a canvas
+texture with an emissive hazard band, and all shards are drawn with one `InstancedMesh`.
+
+**Speed and handling.** In Endless Run, `LevelManager.speedStress` (0 at the starting speed,
+1 at the cap) feeds the player's steering response, drift and turbulence, the camera's rumble
+and FOV, the engine sound and a light radial speed blur in the post-process.
 
 **Events.** Entities report back through callbacks on the game object (`onEnemyDestroyed`,
 `onPlayerDamaged`, `onBossPhaseChanged`…). Scoring, HUD messages, audio and camera reactions
@@ -249,6 +350,7 @@ Where each course topic is implemented:
 | **3D modelling** | [PlayerShipModel.js](src/models/PlayerShipModel.js), [EnemyModels.js](src/models/EnemyModels.js), [BossModel.js](src/models/BossModel.js), [GeometryUtils.js](src/utils/GeometryUtils.js) | Ships are built from code: the fuselage is **lofted** through angular cross-sections, wings are **extruded** 2D outlines, engine nozzles are **lathed** (surfaces of revolution), parts are **mirrored** and **merged** into one geometry per material. Asteroids ([Asteroid.js](src/entities/Asteroid.js)) are subdivided icosahedra displaced by 3D noise plus craters. |
 | **Translation** | [Player.js](src/entities/Player.js) `update()` | `position += velocity × dt`; the world scrolls towards the player along +Z at `worldSpeed`. |
 | **Rotation** | [Player.js](src/entities/Player.js), [Enemy.js](src/entities/Enemy.js) | Euler rotations (order `YXZ`) for bank, pitch and yaw; quaternion slerp for camera orientation; quaternion spin for asteroids (axis-angle). |
+| **Hierarchical transforms** | [CourseSystem.js](src/systems/CourseSystem.js), [Player.js](src/entities/Player.js) | Scene-graph parenting: each blast-door half is a child group whose origin is the seam, so opening the door is one translation per half; a laser rotor's blades hang off one spinning group, so a single rotation turns them all; the player's pivot carries bank and roll under the translating group. |
 | **Scaling** | [Player.js](src/entities/Player.js) `updateVisuals()`, [ParticleSystem.js](src/systems/ParticleSystem.js) | Engine flames scale with boost; shockwave rings and particles scale over their lifetime; asteroid instances use non-uniform scale. |
 | **Model / view / projection** | Vertex shaders in [Starfield.js](src/environment/Starfield.js), [ParticleSystem.js](src/systems/ParticleSystem.js) | `gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0)`; instance matrices (`InstancedMesh.setMatrixAt`) are composed from position / quaternion / scale (`Matrix4.compose`). |
 | **Perspective projection** | [Game.js](src/core/Game.js), [CameraController.js](src/core/CameraController.js) | `PerspectiveCamera(fov, aspect, near 0.1, far 6000)`; FOV widens when boosting and during hyperspace. Particle size uses perspective division: `size × (viewportHeight / (2·tan(fov/2))) / depth`. |
@@ -258,7 +360,7 @@ Where each course topic is implemented:
 | **Texture mapping** | [TextureFactory.js](src/utils/TextureFactory.js) | Procedural Canvas2D textures: hull albedo, roughness and **normal maps** (height field → central differences), window emissive maps, solar panels, rock textures; UV scaling and anisotropic filtering. |
 | **Procedural generation** | [MathUtils.js](src/utils/MathUtils.js), [ShaderChunks.js](src/utils/ShaderChunks.js), [Nebula.js](src/environment/Nebula.js) | Seeded RNG (mulberry32), simplex noise, fBm and ridged noise on the CPU; GLSL simplex / fBm with **domain warping** for nebulae; midpoint displacement for lightning ([Lightning.js](src/environment/Lightning.js)). |
 | **Render-to-texture** | [Nebula.js](src/environment/Nebula.js) | The nebula sky is rendered once into a cube map with a `CubeCamera`; the cloud atlas is baked into a render target. |
-| **Collision detection** | [CollisionSystem.js](src/systems/CollisionSystem.js) | Broad phase: **uniform-grid spatial hash**. Narrow phase: bounding spheres; projectiles use **swept segment–sphere tests** (no tunnelling); the player uses several compound spheres, or one sphere while the shield is up. |
+| **Collision detection** | [CollisionSystem.js](src/systems/CollisionSystem.js) | Broad phase: **uniform-grid spatial hash**. Narrow phase: bounding spheres; projectiles use **swept segment–sphere tests** (no tunnelling); the player uses several compound spheres, or one sphere while the shield is up. Thin course obstacles (gates, barriers, blast doors, fences, rotors) are resolved in the frame they cross the ship's plane; a laser rotor uses the **point-to-line distance** from the ship to each rotating blade. |
 | **Animation** | Throughout | Frame-rate-independent damping, easing curves (barrel roll), state-machine AI, shader time uniforms (flames, shields, vortex), GPU-animated dust (`mod()` wrap in the vertex shader). |
 | **Particle systems** | [ParticleSystem.js](src/systems/ParticleSystem.js) | Ring-buffer pools rendered as `THREE.Points` with per-particle size / colour / alpha attributes; explosions, sparks, trails, smoke, shockwaves. |
 | **Transparency and blending** | Particles, shields, nebula, portal | Additive blending for light-emitting effects, normal alpha blending for smoke, `depthWrite: false` for transparent layers, `renderOrder` to control draw order. |
@@ -347,7 +449,8 @@ URL parameters (useful while developing or grading):
 
 | Parameter | Effect |
 | --- | --- |
-| `?level=2` | Skip the menu and start directly at level 1, 2 or 3 |
+| `?level=2` | Skip the menu and start directly at level 1–5 |
+| `?endless` | Skip the menu and start an Endless Run |
 | `?god` | The player takes no damage |
 
 In development (`npm run dev`) the game object is available in the browser console as

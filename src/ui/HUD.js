@@ -18,6 +18,7 @@
 import * as THREE from 'three';
 import { clamp, formatTime, damp } from '../utils/MathUtils.js';
 import { POWERUP_TYPES } from '../entities/PowerUp.js';
+import { COURSE_LAYOUT } from '../systems/CourseSystem.js';
 
 const _p = new THREE.Vector3();
 const _q = new THREE.Vector3();
@@ -67,9 +68,10 @@ const HUD_TEMPLATE = /* html */ `
     <div class="hud-score-row"><span>HOSTILES</span><b data-hostiles>0</b></div>
   </section>
   <section class="hud-panel hud-flight">
-    <div class="hud-speed"><b data-speed>0</b><span>M/S</span></div>
+    <div class="hud-speed" data-speedbox><b data-speed>0</b><span>M/S</span></div>
     <div class="hud-throttle"><div class="hud-throttle-fill" data-throttle></div></div>
     <div class="hud-flight-row"><span>BOOST</span><b data-boost>STANDBY</b></div>
+    <div class="hud-flight-row"><span>HANDLING</span><b data-handling>NOMINAL</b></div>
     <div class="hud-flight-row"><span>CAMERA</span><b data-camera>CHASE</b></div>
     <div class="hud-flight-row"><span>WEAPONS</span><b data-weapons>ONLINE</b></div>
   </section>
@@ -126,6 +128,8 @@ export class HUD {
       speed: q('[data-speed]'),
       throttle: q('[data-throttle]'),
       boost: q('[data-boost]'),
+      handling: q('[data-handling]'),
+      speedBox: q('[data-speedbox]'),
       camera: q('[data-camera]'),
       weapons: q('[data-weapons]'),
       warning: q('[data-warning]'),
@@ -268,9 +272,10 @@ export class HUD {
     this.timers.center = duration;
   }
 
-  levelCard(def, duration = 3.5) {
+  /** Title card at the start of a level / sector. label e.g. "LEVEL 2 / 5". */
+  levelCard(def, duration = 3.5, label = `LEVEL ${def.number}`) {
     const d = this.dom;
-    d.cardNumber.textContent = `LEVEL ${def.number} / 3`;
+    d.cardNumber.textContent = label;
     d.cardTitle.textContent = def.name;
     d.cardLocation.textContent = def.location;
     d.cardObjective.textContent = def.briefing;
@@ -280,7 +285,7 @@ export class HUD {
     void d.card.offsetWidth;
     d.card.classList.add('hud-anim');
     this.timers.card = duration;
-    this._set('level', d.level, `LEVEL ${def.number} · ${def.name}`);
+    this._set('level', d.level, def.mission === 'endless' ? `ENDLESS RUN · ${def.name}` : `LEVEL ${def.number} · ${def.name}`);
   }
 
   /** Tutorial hint with key caps. */
@@ -302,8 +307,10 @@ export class HUD {
     this.timers.hint = duration;
   }
 
-  setObjective(text) {
+  /** @param {boolean} animate flash the line (off for countdowns that change every second) */
+  setObjective(text, animate = true) {
     this._set('objective', this.dom.objective, text);
+    if (!animate) return;
     this.dom.objective.parentElement.classList.remove('hud-anim');
     void this.dom.objective.offsetWidth;
     this.dom.objective.parentElement.classList.add('hud-anim');
@@ -434,7 +441,7 @@ export class HUD {
     // ---- mission panel ---------------------------------------------------------------------
     const level = game.level;
     const remaining = level.timeRemaining;
-    const timerText = remaining === null ? `T+ ${formatTime(level.time)}` : formatTime(remaining);
+    const timerText = level.hudTimer ?? (remaining === null ? `T+ ${formatTime(level.time)}` : formatTime(remaining));
     this._set('timer', d.timer, timerText);
     this._class('timer', d.timer, 'is-low', remaining !== null && remaining <= 10 && level.phase === 'play');
 
@@ -456,8 +463,15 @@ export class HUD {
     if (mult) this._set('multTime', d.multTime, `${Math.ceil(score.multiplierTime)}s`);
 
     // ---- flight panel -------------------------------------------------------------------------
+    // Endless Run: the readout warms up as the cruise speed (and the handling penalty) climbs
+    const stress = level.speedStress;
     this._set('speed', d.speed, String(Math.round(game.worldSpeed * 24)));
-    this._style('throttle', d.throttle, 'transform', `scaleX(${clamp(0.35 + p.boostAmount * 0.65, 0, 1).toFixed(3)})`);
+    this._class('speedFast', d.speedBox, 'is-fast', stress >= 0.5 && stress < 0.98);
+    this._class('speedMax', d.speedBox, 'is-max', stress >= 0.98);
+    this._style('throttle', d.throttle, 'transform', `scaleX(${clamp(0.3 + stress * 0.35 + p.boostAmount * 0.6, 0, 1).toFixed(3)})`);
+    const handling = stress < 0.25 ? 'NOMINAL' : stress < 0.55 ? 'LOOSE' : stress < 0.85 ? 'TURBULENT' : 'CRITICAL';
+    this._set('handling', d.handling, handling);
+    this._class('handlingWarn', d.handling, 'is-warn', stress >= 0.55);
     this._set('boost', d.boost, p.boosting ? 'ENGAGED' : p.energy > 8 ? 'READY' : 'NO ENERGY');
     this._set('camera', d.camera, game.camera.modeName);
     this._set('weapons', d.weapons, p.rapidFireTime > 0 ? 'OVERDRIVE' : p.energy < 1.2 ? 'RECHARGING' : 'ONLINE');
@@ -492,6 +506,7 @@ export class HUD {
       this.drawEnemyMarkers(ctx);
       this.drawBossMarkers(ctx);
       this.drawPortalMarker(ctx);
+      this.drawCourseMarkers(ctx);
       this.drawCrosshair(ctx, dt);
     }
     this.drawDamageMarks(ctx, dt);
@@ -708,6 +723,117 @@ export class HUD {
     ctx.restore();
   }
 
+  /** Next nav gate (ring + distance) and data cores (diamond), with off-screen arrows. */
+  drawCourseMarkers(ctx) {
+    const game = this.game;
+    ctx.save();
+    ctx.font = '600 10px "Share Tech Mono", monospace';
+    ctx.textAlign = 'center';
+    const gate = game.course.nextGate();
+    if (gate) {
+      const onScreen = this.project(gate.position, _p) && _p.x > 0 && _p.x < this.w && _p.y > 0 && _p.y < this.h;
+      if (!onScreen) {
+        this.drawOffscreenArrow(ctx, gate.position, COLORS.green);
+      } else {
+        const r = clamp(this.projectedRadius(gate.position, COURSE_LAYOUT.gateRadius) * 1.12, 12, 220);
+        const near = gate.position.z > -160;
+        ctx.strokeStyle = COLORS.green;
+        ctx.fillStyle = COLORS.green;
+        ctx.lineWidth = near ? 1.8 : 1.2;
+        ctx.globalAlpha = near ? 0.85 : 0.55;
+        ctx.setLineDash([6, 6]);
+        ctx.lineDashOffset = -this.time * 20;
+        ctx.beginPath();
+        ctx.arc(_p.x, _p.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillText(`GATE ${Math.round(-gate.position.z * 10)} M`, _p.x, _p.y - r - 7);
+      }
+    }
+    for (const p of game.powerups.items) {
+      if (!p.active || p.type !== 'core') continue;
+      const onScreen = this.project(p.position, _p) && _p.x > 0 && _p.x < this.w && _p.y > 0 && _p.y < this.h;
+      if (!onScreen) {
+        this.drawOffscreenArrow(ctx, p.position, '#ffd76a');
+        continue;
+      }
+      const r = 16 + Math.sin(this.time * 5) * 3;
+      ctx.strokeStyle = '#ffd76a';
+      ctx.fillStyle = '#ffd76a';
+      ctx.globalAlpha = 0.9;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(_p.x, _p.y - r);
+      ctx.lineTo(_p.x + r, _p.y);
+      ctx.lineTo(_p.x, _p.y + r);
+      ctx.lineTo(_p.x - r, _p.y);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fillText(`DATA CORE ${Math.round(Math.max(0, -p.position.z) * 10)} M`, _p.x, _p.y - r - 7);
+    }
+    this.drawShootTargets(ctx);
+    ctx.restore();
+  }
+
+  /** Blast-door locks and blockade ships: targeting brackets, hit points and a call to action. */
+  drawShootTargets(ctx) {
+    const course = this.game.course;
+    if (!course.targets.length) return;
+    const pulse = 0.75 + 0.25 * Math.sin(this.time * 9);
+    for (const t of course.targets) {
+      const w = t.world;
+      const lock = t.kind === 'lock';
+      // far away, a door only gets its caption (its locks would overlap)
+      if (w.z < (lock ? -230 : -430) || !this.project(w, _p)) continue;
+      const col = lock ? COLORS.orange : COLORS.red;
+      const r = clamp(this.projectedRadius(w, t.radius) * 1.3, 9, 130);
+      ctx.strokeStyle = col;
+      ctx.fillStyle = col;
+      ctx.globalAlpha = pulse;
+      ctx.lineWidth = 1.6;
+      // diamond corner brackets that close in as the target gets near
+      const c = Math.max(4, r * 0.45);
+      ctx.beginPath();
+      for (const [sx, sy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+        const bx = _p.x + sx * r;
+        const by = _p.y + sy * r;
+        const ax = sy !== 0 ? 1 : 0;
+        const ay = sx !== 0 ? 1 : 0;
+        ctx.moveTo(bx - ax * c * 0.5 - sx * c * 0.5, by - ay * c * 0.5 - sy * c * 0.5);
+        ctx.lineTo(bx, by);
+        ctx.lineTo(bx + ax * c * 0.5 - sx * c * 0.5, by + ay * c * 0.5 - sy * c * 0.5);
+      }
+      ctx.stroke();
+      // hit points
+      const bw = Math.max(26, r * 1.5);
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+      ctx.fillRect(_p.x - bw / 2, _p.y + r + 6, bw, 3);
+      ctx.fillStyle = col;
+      ctx.fillRect(_p.x - bw / 2, _p.y + r + 6, bw * clamp(t.hp / t.maxHp, 0, 1), 3);
+      if (!lock) {
+        ctx.fillText(`BLOCKADE · DESTROY TO PASS  ${Math.round(-w.z * 10)} M`, _p.x, _p.y - r - 8);
+      }
+    }
+    // one caption per locked door, above its top lock
+    for (const d of course.doors) {
+      if (!d.active || d.state !== 'locked' || d.position.z < -430) continue;
+      let top = null;
+      for (const l of d.locks) if (l.alive && (!top || l.world.y > top.world.y)) top = l;
+      if (!top || !this.project(top.world, _p)) continue;
+      const r = clamp(this.projectedRadius(top.world, top.radius) * 1.3, 9, 130);
+      const left = d.locks.reduce((n, l) => n + (l.alive ? 1 : 0), 0);
+      ctx.globalAlpha = pulse;
+      ctx.fillStyle = COLORS.orange;
+      ctx.fillText(
+        `BLAST DOOR · SHOOT ${left > 1 ? `${left} LOCKS` : 'THE LOCK'}  ${Math.round(-d.position.z * 10)} M`,
+        _p.x,
+        _p.y - r - 8,
+      );
+    }
+    ctx.globalAlpha = 1;
+  }
+
   drawDamageMarks(ctx, dt) {
     if (!this.damageMarks.length) return;
     const cx = this.w / 2;
@@ -840,6 +966,80 @@ export class HUD {
       const r = clamp(a.radius * 0.5, 1, 3.5);
       ctx.fillRect(mapX(a.position.x) - r / 2, mapZ(a.position.z) - r / 2, r, r);
     });
+    // obstacle course: gates (green), barriers (red, with their opening), fences, mines
+    const course = game.course;
+    const L = COURSE_LAYOUT;
+    ctx.lineWidth = 2;
+    for (const g of course.gates) {
+      if (!g.active || g.position.z < far || g.position.z > near) continue;
+      ctx.strokeStyle = g.resolved ? 'rgba(77, 255, 154, 0.3)' : COLORS.green;
+      const y = mapZ(g.position.z);
+      ctx.beginPath();
+      ctx.moveTo(mapX(g.position.x - L.gateRadius), y);
+      ctx.lineTo(mapX(g.position.x + L.gateRadius), y);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(255, 59, 78, 0.85)';
+    for (const b of course.barriers) {
+      if (!b.active || b.position.z < far || b.position.z > near) continue;
+      const y = mapZ(b.position.z);
+      ctx.beginPath();
+      ctx.moveTo(mapX(-L.wallX), y);
+      ctx.lineTo(mapX(b.gap.x - b.gap.hw), y);
+      ctx.moveTo(mapX(b.gap.x + b.gap.hw), y);
+      ctx.lineTo(mapX(L.wallX), y);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(255, 179, 71, 0.8)';
+    ctx.setLineDash([3, 3]);
+    for (const f of course.fences) {
+      if (!f.active || f.position.z < far || f.position.z > near) continue;
+      const y = mapZ(f.position.z);
+      ctx.beginPath();
+      ctx.moveTo(mapX(-L.wallX), y);
+      ctx.lineTo(mapX(L.wallX), y);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(255, 106, 213, 0.8)';
+    for (const r of course.rotors) {
+      if (!r.active || r.position.z < far || r.position.z > near) continue;
+      const y = mapZ(r.position.z);
+      ctx.beginPath();
+      ctx.moveTo(mapX(-L.wallX), y);
+      ctx.lineTo(mapX(L.wallX), y);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    // blast doors: solid while locked, split once blown open
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = COLORS.orange;
+    for (const d of course.doors) {
+      if (!d.active || d.position.z < far || d.position.z > near) continue;
+      const y = mapZ(d.position.z);
+      const half = d.openHalf;
+      ctx.beginPath();
+      ctx.moveTo(mapX(-L.wallX), y);
+      ctx.lineTo(mapX(d.seamX - half), y);
+      ctx.moveTo(mapX(d.seamX + half), y);
+      ctx.lineTo(mapX(L.wallX), y);
+      ctx.stroke();
+    }
+    ctx.lineWidth = 2;
+    // blockade ships sit in their barrier's opening
+    ctx.fillStyle = COLORS.red;
+    for (const w of course.wardens) {
+      if (!w.active || w.position.z < far || w.position.z > near) continue;
+      ctx.fillRect(mapX(w.position.x) - 4, mapZ(w.position.z) - 3, 8, 6);
+    }
+    for (const m of course.mines) {
+      if (!m.active || m.position.z < far || m.position.z > near) continue;
+      ctx.fillStyle = m.state === 'armed' ? COLORS.red : COLORS.orange;
+      ctx.beginPath();
+      ctx.arc(mapX(m.position.x), mapZ(m.position.z), 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.lineWidth = 1;
+
     // power-ups
     for (const p of game.powerups.items) {
       if (!p.active) continue;

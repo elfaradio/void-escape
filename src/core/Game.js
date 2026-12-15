@@ -34,6 +34,7 @@ import { CollisionSystem } from '../systems/CollisionSystem.js';
 import { ScoreManager, SCORE_VALUES } from '../systems/ScoreManager.js';
 import { AudioManager } from '../systems/AudioManager.js';
 import { LevelManager, LEVELS } from '../systems/LevelManager.js';
+import { CourseSystem } from '../systems/CourseSystem.js';
 import { Environment } from '../environment/Environment.js';
 import { Lightning } from '../environment/Lightning.js';
 import { HUD } from '../ui/HUD.js';
@@ -96,6 +97,7 @@ export class Game {
       godMode: params.has('god'),
       startLevel: clamp((parseInt(params.get('level'), 10) || 1) - 1, 0, LEVELS.length - 1),
       autostart: params.has('level'),
+      endless: params.has('endless'),
     };
   }
 
@@ -145,6 +147,7 @@ export class Game {
     this.enemies = new EnemyManager(this);
     this.boss = new Boss(this);
     this.powerups = new PowerUpManager(this);
+    this.course = new CourseSystem(this);
 
     await step(0.85, 'Calibrating flight systems');
     this.collisions = new CollisionSystem(this);
@@ -172,14 +175,34 @@ export class Game {
     const gl = this.renderer.renderer;
     const prev = gl.getRenderTarget();
     gl.setRenderTarget(this.renderer.composer.readBuffer);
+    // pooled course elements are hidden until used: show one of each while compiling
+    this.course.setPrewarm(true);
     try {
       if (gl.compileAsync) await gl.compileAsync(this.scene, this.camera.camera);
       else gl.compile(this.scene, this.camera.camera);
     } catch (err) {
       console.warn('[VOID ESCAPE] Shader pre-compilation skipped:', err);
     }
+    // upload every texture now, including those of pooled (hidden) objects: a first-time
+    // upload with mipmaps would otherwise stall the frame where that object first appears
+    const uploaded = new Set();
+    this.scene.traverse((o) => {
+      if (!o.material) return;
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+        for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'alphaMap']) {
+          const tex = m[key];
+          if (tex?.isTexture && !uploaded.has(tex)) {
+            uploaded.add(tex);
+            gl.initTexture(tex);
+          }
+        }
+      }
+    });
     gl.setRenderTarget(prev);
-    // one real frame through the composer warms up the post-processing passes
+    // one real frame through the composer warms up the post-processing passes and
+    // draws the pooled course elements once; a second frame shows the clean scene
+    this.renderer.render(0.016, 0);
+    this.course.setPrewarm(false);
     this.renderer.render(0.016, 0);
   }
 
@@ -214,7 +237,9 @@ export class Game {
   start() {
     this.lastTime = performance.now();
     this.state = STATES.MENU;
-    if (this.debug.autostart) {
+    if (this.debug.endless) {
+      this.startEndless();
+    } else if (this.debug.autostart) {
       this.startMission(this.debug.startLevel);
     } else {
       this.menu.show('main');
@@ -237,6 +262,7 @@ export class Game {
 
     this.handleGlobalInput();
     this.updateFade(dt);
+    this.camera.rumble = 0; // gameplay sets it again while flying
 
     switch (this.state) {
       case STATES.MENU:
@@ -420,6 +446,7 @@ export class Game {
     }
 
     level.update(dt);
+    this.course.update(dt, this.worldSpeed, player.alive && level.courseInteractive);
     this.asteroids.update(dt, this.worldSpeed);
     this.enemies.update(dt);
     this.boss.update(dt);
@@ -431,8 +458,10 @@ export class Game {
     this.environment.update(dt, this.elapsed, this.worldSpeed, player.boostAmount, true);
     this.score.update(dt, player.alive && level.phase !== 'warp');
 
-    // camera
-    this.camera.extraFov = player.boostAmount * 9 + level.warpAmount * 22;
+    // camera (endless: a constant rumble that grows with the cruise speed)
+    const stress = level.speedStress;
+    this.camera.extraFov = player.boostAmount * 9 + level.warpAmount * 22 + stress * 5;
+    this.camera.rumble = player.alive ? stress : 0;
     if (player.alive) this.camera.update(dt, player);
     else this.camera.updateOrbit(dt, this.deathPoint, 20, 6);
     this.camera.camera.updateMatrixWorld();
@@ -451,7 +480,7 @@ export class Game {
         this.hud.warning('HULL INTEGRITY CRITICAL', 2.2);
       } else if (player.hull >= 45) this.hullWarned = false;
     }
-    this.audio.updateEngine(dt, player.alive, player.boostAmount, Math.abs(player.velocity.x) / 19);
+    this.audio.updateEngine(dt, player.alive, player.boostAmount, Math.abs(player.velocity.x) / 19, stress);
     this.hud.update(dt);
   }
 
@@ -480,6 +509,12 @@ export class Game {
     };
     for (const e of this.enemies.active) {
       if (e.position.z > -330) consider(e.position, e.velocity);
+    }
+    for (const m of this.course.mines) {
+      if (m.active && m.position.z > -260) consider(m.position, null);
+    }
+    for (const t of this.course.targets) {
+      if (t.world.z > -330) consider(t.world, null);
     }
     const boss = this.boss;
     if (boss.isFighting) {
@@ -528,6 +563,7 @@ export class Game {
     this.enemies.clear();
     this.projectiles.clear();
     this.powerups.clear();
+    this.course.clear();
     this.effects.clear();
     this.lightning.clear();
   }
@@ -551,20 +587,41 @@ export class Game {
   startMission(levelIndex = 0) {
     if (this.fadeTask) return;
     this._enterMission(() => {
+      this.score.setMode('campaign');
       this.resetRun();
       this.level.startMission(levelIndex);
     });
   }
 
-  restartMission() {
+  /** Endless Run: an infinite obstacle course that keeps getting faster. */
+  startEndless() {
     if (this.fadeTask) return;
     this._enterMission(() => {
+      this.score.setMode('endless');
+      this.resetRun();
+      this.level.startEndless();
+    });
+  }
+
+  /** Restarts the current mode from the very beginning. */
+  restartMission() {
+    if (this.level.isEndless) {
+      this.startEndless();
+      return;
+    }
+    if (this.fadeTask) return;
+    this._enterMission(() => {
+      this.score.setMode('campaign');
       this.resetRun();
       this.level.startMission(0);
     });
   }
 
   retryCheckpoint() {
+    if (this.level.isEndless) {
+      this.startEndless();
+      return;
+    }
     if (this.fadeTask) return;
     this._enterMission(() => {
       const stats = this.score.stats;
@@ -646,6 +703,7 @@ export class Game {
   updateAftermath(dt) {
     this.elapsed += dt;
     this.worldSpeed = damp(this.worldSpeed, 10, 0.8, dt);
+    this.course.update(dt, this.worldSpeed, false);
     this.asteroids.update(dt, this.worldSpeed);
     this.enemies.update(dt);
     this.boss.update(dt);
